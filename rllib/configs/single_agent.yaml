@@ -1,0 +1,8 @@
+# Single-agent version: the same simulator with one firm.
+extends: multi_agent.yaml
+env:
+  n_agents: 1
+  components:
+  - CarbonRedistribution:
+      total_idx: 40        # 40 per firm, the same as 200 for five firms
+  - Carbon_auction: null   # one firm has nobody to trade with

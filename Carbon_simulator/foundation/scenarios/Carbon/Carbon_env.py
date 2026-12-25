@@ -33,6 +33,7 @@ class Carbon_env(BaseEnvironment):
             energy_warmup_method="auto",
 
             mobile_coefficient=0.2,
+            reward_type="relative",
 
             **base_env_kwargs
     ):
@@ -66,6 +67,11 @@ class Carbon_env(BaseEnvironment):
         self._auto_warmup_integrator = 0
 
         self.mobile_coefficient = mobile_coefficient
+
+        # "relative": change in utility since the last step.
+        # "absolute": the utility level itself.
+        assert reward_type in ("relative", "absolute"), reward_type
+        self.reward_type = reward_type
 
         # Use this to calculate marginal changes and deliver that as reward
         self.init_optimization_metric = {agent.idx: 0 for agent in self.all_agents}
@@ -132,14 +138,11 @@ class Carbon_env(BaseEnvironment):
                 agent.state["endogenous"]["LaborUtility"] = util_l
                 agent.state["endogenous"]["CoinUtility"] = util_c
                 agent.state["endogenous"]["CoinEndowment"] = agent.total_endowment("Coin")
-                agent.state["endogenous"]["CurrentUtility"] = float(
-                    1.0
-                    - np.exp(-self.world.timestep / self.energy_warmup_constant)
-                ) * self.energy_cost
-                agent.state["endogenous"]["PastUtility"] = float(
-                    1.0
-                    - np.exp(-self._auto_warmup_integrator / self.energy_warmup_constant)
-                ) * self.energy_cost
+                within_episode = 1.0
+                if self.energy_warmup_constant > 0:
+                    within_episode -= np.exp(-self.world.timestep / self.energy_warmup_constant)
+                agent.state["endogenous"]["CurrentUtility"] = float(within_episode) * self.energy_cost
+                agent.state["endogenous"]["PastUtility"] = self.energy_weight * self.energy_cost
 
         # (for the planner)
         curr_optimization_metric[self.world.planner.idx] = rewards.planner_strategy(
@@ -367,12 +370,11 @@ class Carbon_env(BaseEnvironment):
 
         # reward = curr - prev objectives
         #
-        # This returned the level (`k: v`) while DPImpl.reward also returned
-        # a level; both now return the marginal change, so the DP, the
-        # single-agent gym env and the MARL env optimise the same objective
-        # and an RL-vs-DP comparison is well posed.
+        # DPImpl.reward is also the relative reward, so comparisons with the DP
+        # are only valid with reward_type="relative".
+        relative = self.reward_type == "relative"
         rew = {
-            k: float(v - utility_at_end_of_last_time_step[k])
+            k: float(v - utility_at_end_of_last_time_step[k] if relative else v)
             for k, v in self.curr_optimization_metric.items()
         }
 
@@ -384,9 +386,14 @@ class Carbon_env(BaseEnvironment):
         # store the previous objective values
         self.prev_optimization_metric.update(utility_at_end_of_last_time_step)
 
-        avg_agent_rew = np.mean([rew[a.idx] for a in self.world.agents])
+        # The warm-up advances whenever firms are better off than a step ago. It
+        # must not use `rew`: absolute rewards are nearly always positive and
+        # would warm up faster, confounding a comparison of the reward types.
+        avg_gain = np.mean([
+            self.curr_optimization_metric[a.idx] - utility_at_end_of_last_time_step[a.idx]
+            for a in self.world.agents])
 
-        if avg_agent_rew > 0:
+        if avg_gain > 0:
             self._auto_warmup_integrator += 1
 
         return rew

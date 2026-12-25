@@ -27,7 +27,7 @@ class Carbon_component(BaseComponent):
             labor_multiple=True,
             ability_independent=True,
 
-            evaluate=False,
+            firm_profiles=((1.0, 1.0),),
 
             lowest_rate=0.1,
 
@@ -64,7 +64,10 @@ class Carbon_component(BaseComponent):
 
         self.ability_independent = bool(ability_independent)
 
-        self.evaluate = bool(evaluate)
+        # (research ability, manufacture volume) per firm, repeated if there are
+        # more firms than rows. The default makes all firms identical.
+        self.firm_profiles = tuple(tuple(p) for p in firm_profiles)
+        assert self.firm_profiles and all(len(p) == 2 for p in self.firm_profiles)
 
         self.lowest_rate = float(lowest_rate)
         assert 0 <= self.lowest_rate <= 1
@@ -368,29 +371,9 @@ class Carbon_component(BaseComponent):
         world = self.world
 
         for agent in world.agents:
-            if self.evaluate:
-                assert self.n_agents == 5
-                if agent.idx == 0:
-                    agent.state["Research_ability"] = 1.0
-                    agent.state["Manufacture_volume"] = 1.0
-                elif agent.idx == 1:
-                    agent.state["Research_ability"] = 1.0
-                    agent.state["Manufacture_volume"] = 1.0
-                elif agent.idx == 2:
-                    agent.state["Research_ability"] = 1.0
-                    agent.state["Manufacture_volume"] = 1.0
-                elif agent.idx == 3:
-                    agent.state["Research_ability"] = 1.0
-                    agent.state["Manufacture_volume"] = 1.0
-                elif agent.idx == 4:
-                    agent.state["Research_ability"] = 1.0
-                    agent.state["Manufacture_volume"] = 1.0
-                else:
-                    raise ValueError(agent.idx)
-            else:
-                # 0.5 ~ PMSM, 0.1.0.0
-                agent.state["Research_ability"] = 1.0
-                agent.state["Manufacture_volume"] = 1.0
+            ability, volume = self.firm_profiles[agent.idx % len(self.firm_profiles)]
+            agent.state["Research_ability"] = float(ability)
+            agent.state["Manufacture_volume"] = float(volume)
 
             # initiate the Carbon_emission_rate be 1.0.0.0
             agent.state["Carbon_emission_rate"] = 1.0

@@ -13,6 +13,8 @@ import wandb
 from rllib.Comparisons import eval_marl, eval_dp
 from rllib.DP.DynamicProgram import DPImpl, load_config
 from rllib.RL.CarbonEnv import CarbonEnv
+from rllib.config import load_run_config
+from rllib.evaluation import evaluation_env_config
 from rllib.RL.train_file import compare_rl_vs_dp, compare_rl_to_dp
 import json
 
@@ -74,8 +76,10 @@ from ray.rllib.algorithms.ppo import PPOConfig
 from ray.tune.logger import NoopLogger, pretty_print
 import pathlib
 
-BASE = "/scratch/$USER"
-BASE = os.path.expandvars(BASE)
+# The cluster keeps temporary files on /scratch. Elsewhere use /tmp: the path
+# must stay short, because Ray's socket paths are limited to 107 characters.
+_user = os.environ.get("USER", "user")
+BASE = f"/scratch/{_user}" if os.path.isdir("/scratch") else f"/tmp/carbon_{_user}"
 TMP_DIR = os.path.join(BASE, "ray_tmp")
 SPILL_DIR = os.path.join(BASE, "ray_spill")
 
@@ -106,8 +110,7 @@ def process_args():
     assert os.path.isdir(args.run_dir)
     assert os.path.isfile(config_path)
 
-    with open(config_path, "r") as f:
-        run_configuration = yaml.safe_load(f)
+    run_configuration = load_run_config(config_path)
 
     return run_directory, run_configuration
 
@@ -184,6 +187,7 @@ def build_trainer(run_configuration, tune_params=None):
             "create_env_on_driver": True,
             "evaluation_config": {
                 "explore": False,
+                "env_config": evaluation_env_config(env_config),
                 "callbacks": lambda: ResultInfoMetricsCallback(worker_id=1),
             },
         }

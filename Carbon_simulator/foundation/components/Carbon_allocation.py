@@ -1,11 +1,16 @@
-import json
-
 import numpy as np
 
 from Carbon_simulator.foundation.base.base_component import (
     BaseComponent,
     component_registry,
 )
+
+# Share of the total certificate budget released per year, in percent.
+YEARLY_SCHEDULES = {
+    "decreasing": (16, 16, 14, 12, 10, 10, 8, 6, 4, 4),
+    "convex": (6, 8, 10, 12, 14, 14, 12, 10, 8, 6),
+}
+FIRM_RULES = ("None", "grandfathering_e", "grandfathering_ml")
 
 
 @component_registry.add
@@ -26,10 +31,11 @@ class CarbonRedistribution(BaseComponent):
             fixed_punishment=100,
             total_idx=200,
             max_year_percent=100,
-            alloc_arr=((7, 5),(9, 5),(9,5),(10,4),(1,1)),
+            alloc_arr=None,
             years_predefined=None,
             agents_predefined=None,
             env_idx_percent=0.1,
+            banking=False,
 
             **base_component_kwargs
     ):
@@ -43,20 +49,92 @@ class CarbonRedistribution(BaseComponent):
 
         self.env_idx_percent = float(env_idx_percent)
         assert 0 <= env_idx_percent <= 1
+        # Explicit schedule: one (certificates per firm, green permits) row a year.
         self.alloc_arr = alloc_arr
+        # True: unused certificates carry over to the next year.
+        # False: they expire when the new allocation arrives.
+        self.banking = bool(banking)
 
         self.step_count = 0
 
-        self.fixed_punishment = int(fixed_punishment)
-        assert self.total_idx >= 0
+        # None (or 0) lets the planner choose the penalty, from 0 to 100.
+        self.fixed_punishment = int(fixed_punishment or 0)
+        assert self.fixed_punishment >= 0
 
         self.max_year_percent = int(max_year_percent)
         assert 0 <= self.max_year_percent <= 100
 
         self.years_predefined = str(years_predefined)
         self.agents_predefined = str(agents_predefined)
+        if self.planner_mode == "inactive":
+            self._check_schedule()
 
         self.log = []
+
+    def _check_schedule(self):
+        """Reject an unusable fixed schedule now instead of mid-episode."""
+        n_years = -(-self.episode_length // self.period)
+        if self.agents_predefined not in FIRM_RULES:
+            raise ValueError(
+                f"agents_predefined must be one of {FIRM_RULES}, got {self.agents_predefined!r}")
+        if self.years_predefined == "flat":
+            return
+        if self.years_predefined == "table":
+            covered = len(self.alloc_arr or ())
+        elif self.years_predefined in YEARLY_SCHEDULES:
+            covered = len(YEARLY_SCHEDULES[self.years_predefined])
+        else:
+            raise ValueError(
+                "a fixed government needs years_predefined to be 'flat', 'table' or one of "
+                f"{tuple(YEARLY_SCHEDULES)}, got {self.years_predefined!r}")
+        if covered < n_years:
+            raise ValueError(
+                f"schedule {self.years_predefined!r} covers {covered} years, "
+                f"but the episode has {n_years}")
+
+    def _scheduled_allocation(self, year):
+        """(certificates per firm, green permits) for one year of a fixed schedule."""
+        if self.years_predefined == "table":
+            per_firm, permits = self.alloc_arr[year]
+            return [per_firm] * self.n_agents, permits
+
+        if self.years_predefined == "flat":
+            percent = 100 * self.period / self.episode_length
+        else:
+            percent = YEARLY_SCHEDULES[self.years_predefined][year]
+        year_idx = self.total_idx * percent / 100
+        pool = year_idx * (1 - self.env_idx_percent)
+
+        firms = list(self.world.agents)
+        if self.agents_predefined == "None":
+            weights = [1] * self.n_agents
+        else:
+            # Grandfathering: larger emitters get more. For five firms the
+            # weights are 7, 6, 5, 4, 3, as in the original implementation.
+            weights = [self.n_agents + 2 - rank for rank in range(self.n_agents)]
+            if self.agents_predefined == "grandfathering_e":
+                size = lambda a: a.state["Last_emission"]
+            else:
+                size = lambda a: a.state["Manufacture_volume"] / a.state["Carbon_emission_rate"]
+            firms.sort(key=size, reverse=True)
+
+        certificates = [0] * self.n_agents
+        for agent, weight in zip(firms, weights):
+            # The epsilon keeps float error from flooring a whole number down.
+            certificates[agent.idx] = int(pool * weight / sum(weights) + 1e-9)
+        return certificates, int(year_idx * self.env_idx_percent + 1e-9)
+
+    def _hand_out(self):
+        """Give each firm its new certificates, on top of banked ones if allowed."""
+        for agent in self.world.agents:
+            new = self.world.planner.state["mobile_idx"][agent.idx]
+            inventory, escrow = agent.state["inventory"], agent.state["escrow"]
+            # A shortfall was already punished at year end, so it is not carried.
+            carried = max(0, inventory["Carbon_idx"] + escrow["Carbon_idx"]) if self.banking else 0
+            inventory["Carbon_idx"] = new + carried
+            escrow["Carbon_idx"] = 0
+            inventory["Startidx"] = new
+            agent.state["Startidx"] = new
 
     def get_n_actions(self, agent_cls_name):
         """This component is passive: it does not add any actions."""
@@ -113,7 +191,7 @@ class CarbonRedistribution(BaseComponent):
                         total_percent = planner_action
                     elif i == self.n_agents + 1:
                         world.planner.state[
-                            "punishment"] = self.fixed_punishment if self.fixed_punishment else planner_action * 10
+                            "punishment"] = self.fixed_punishment if self.fixed_punishment else planner_action
 
                     else:
                         # world.planner.state["mobile_idx"][i] = planner_action
@@ -139,57 +217,17 @@ class CarbonRedistribution(BaseComponent):
                 world.planner.state["remained_idx"] -= (
                     self.world.planner.state["env_idx"]
                     + sum(self.world.planner.state["mobile_idx"][:self.n_agents]))
-                for agent in world.agents:
-                    # Certificates expire at the year boundary: the new
-                    # allocation replaces the old balance rather than adding to
-                    # it, matching DPImpl.state_transition's
-                    # `new_state.carbon = start_idx`. A negative balance has
-                    # already been punished one step earlier, at
-                    # timestep % period == 0.
-                    agent.state["inventory"]["Carbon_idx"] = world.planner.state["mobile_idx"][agent.idx]
-                    agent.state["escrow"]["Carbon_idx"] = 0
-                    agent.state["inventory"]["Startidx"] = world.planner.state["mobile_idx"][agent.idx]
-                    agent.state["Startidx"] = world.planner.state["mobile_idx"][agent.idx]
+                self._hand_out()
 
             elif self.planner_mode == "inactive":
-                # Every agent's overspend is logged, as in the "active" branch.
-                # This looked at world.agents[0] only, so with n_agents > 1 the
-                # settlement ledger ignored everyone but agent 0.
+                certificates, permits = self._scheduled_allocation(
+                    (world.timestep - 1) // self.period)
+                world.planner.state["mobile_idx"] = certificates
+                world.planner.state["env_idx"] = permits
+                world.planner.state["remained_idx"] -= permits + sum(certificates)
+                self._hand_out()
                 for agent in world.agents:
-                    if agent.state["inventory"]["Carbon_idx"] < 0:
-                        self.world.planner.state["settlement_idx"][agent.idx] -= agent.state["inventory"]["Carbon_idx"]
-
-                # Defaults so the branch is well defined for any
-                # years_predefined; total_percent / idx_action were previously
-                # bound only when years_predefined == "test", and every other
-                # value raised NameError below. [1, 0] was also hardcoded for
-                # exactly two agents.
-                idx_action = [1] * self.n_agents
-                total_percent = 0
-                test = False
-                if self.years_predefined == "test":
-
-                    idx_action = [1] * self.n_agents
-
-                    if ((world.timestep - 1) // self.period) < len(self.alloc_arr):
-                        world.planner.state["punishment"] = 30
-                    else:
-                        test=True
-                        world.planner.state["punishment"] = 30
-
-
-                world.planner.state["env_idx"] = self.alloc_arr[(world.timestep-1) // self.period][1]
-                for i in range(self.n_agents):
-                    agent = world.agents[i]
-                    # mobile_idx = idx_action[i] // sum(idx_action) * 0.9 * this year total idx
-                    if i==0:
-                        world.planner.state["mobile_idx"][i] = self.alloc_arr[(world.timestep-1) // self.period][0]
-                    else:
-                        world.planner.state["mobile_idx"][i] =0
-
-                    agent.state["inventory"]["Carbon_idx"] = world.planner.state["mobile_idx"][i]
-                    agent.state["escrow"]["Carbon_idx"] = 0
-                    agent.state["Startidx"] = world.planner.state["mobile_idx"][i]
+                    agent.state["Last_emission"] = 0
 
             else:
                 assert self.planner_mode in ["inactive", "active"]
@@ -221,8 +259,8 @@ class CarbonRedistribution(BaseComponent):
             self.log.append({
                 "env_idx": world.planner.state["env_idx"],
                 "punishment": world.planner.state["punishment"],
-                "mobile_idx": world.planner.state["mobile_idx"],
-                "settlement_idx": self.world.planner.state["settlement_idx"],
+                "mobile_idx": list(world.planner.state["mobile_idx"]),
+                "settlement_idx": self.world.planner.state["settlement_idx"].copy(),
             })
         else:
             self.log.append([])
@@ -244,7 +282,7 @@ class CarbonRedistribution(BaseComponent):
             assert 0 <= world.planner.state["average_Er"] <= 1
 
             self.log.append({
-                "settlement_idx": self.world.planner.state["settlement_idx"],
+                "settlement_idx": self.world.planner.state["settlement_idx"].copy(),
             })
 
     def generate_observations(self):
@@ -287,18 +325,21 @@ class CarbonRedistribution(BaseComponent):
             masks = {}
         elif self.planner_mode == "active":
             masks = super().generate_masks(completions=completions)
+            total_head = "Carbon_{:03d}".format(self.n_agents)
+            penalty_head = "Carbon_{:03d}".format(self.n_agents + 1)
+            decides_now = self.world.timestep % self.period == 0
             for k, v in masks[self.world.planner.idx].items():
-                if self.world.timestep % self.period == 0:
-                    remained_idx_mask = np.ones_like(v)
-                    remained_idx_mask[0] = 0
-                    if k == "Carbon_{:03d}".format(int(self.n_agents)):
-                        remained_idx_mask[min(int(self.world.planner.state["remained_idx"] / self.total_idx * 100),
-                                              self.max_year_percent) + 1:] = 0
-                else:
-                    remained_idx_mask = np.zeros_like(v)
-                    remained_idx_mask[0] = 1
-                '''remained_idx_mask[int(self.world.planner.state["remained_idx"]):] = 0'''
-                masks[self.world.planner.idx][k] = remained_idx_mask
+                # Entry j stands for the value j + 1: the value 0 is the NO-OP,
+                # which the environment adds in front and always allows.
+                limit = 100
+                if not decides_now or (k == penalty_head and self.fixed_punishment):
+                    limit = 0
+                elif k == total_head:
+                    remaining = 100 * self.world.planner.state["remained_idx"] / self.total_idx
+                    limit = max(0, min(int(remaining + 1e-9), self.max_year_percent))
+                mask = np.zeros_like(v)
+                mask[:limit] = 1
+                masks[self.world.planner.idx][k] = mask
         else:
             assert self.planner_mode in ["inactive", "active"]
         return masks
@@ -326,7 +367,4 @@ class CarbonRedistribution(BaseComponent):
             agent.state["endogenous"]["Revenue"] = 0.0
 
     def get_dense_log(self):
-        if self.planner_mode == "inactive":
-            return None
-        elif self.planner_mode == "active":
-            return self.log
+        return self.log

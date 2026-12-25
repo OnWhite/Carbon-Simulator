@@ -616,9 +616,10 @@ class DPImpl:
         states at different timesteps are scored with their own weights --
         the convention Carbon_env.get_current_optimization_metrics uses.
         """
-        labor_coeff = self.energy_cost * (
-                1.0 - math.exp(-s.timestep / self.energy_warmup_constant)
-        )
+        weight = 1.0  # a warm-up constant of 0 means no warm-up, as in Carbon_env
+        if self.energy_warmup_constant > 0:
+            weight -= math.exp(-s.timestep / self.energy_warmup_constant)
+        labor_coeff = self.energy_cost * weight
 
         return isoelastic_coin_minus_labor(
             coin_endowment=s.coin,

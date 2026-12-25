@@ -11,13 +11,14 @@ env:
   components:
     - CarbonRedistribution:
         alloc_arr:
-          - [ 100, 5 ]
+          - [1, 1]   # certificates per firm, green permits; one row per year
+          - [1, 1]
         env_idx_percent: 0.5
         planner_mode: inactive
         fixed_punishment: 5
         total_idx: 2
         max_year_percent: 25
-        years_predefined: test
+        years_predefined: table
         agents_predefined: None
     - Carbon_component:
         payment: 2
