@@ -36,7 +36,7 @@ def test_every_firm_can_act_in_the_multi_agent_version():
     assert all(a.state["endogenous"]["Revenue"] > 0 for a in env.world.agents)
 
 
-@pytest.mark.parametrize("banking, expected", [(False, 3), (True, 3 + 2 + 1)])
+@pytest.mark.parametrize("banking, expected", [(False, 4), (True, 4 + 2 + 1)])
 def test_banking_switch(banking, expected):
     cfg = env_config(planner_mode="inactive", years_predefined="flat", banking=banking)
     env = make_env(cfg)
@@ -48,7 +48,7 @@ def test_banking_switch(banking, expected):
     env.world.agents[2].state["inventory"]["Carbon_idx"] = -5
     env.step(idle_actions(env))
     assert env.world.agents[1].state["inventory"]["Carbon_idx"] == expected
-    assert env.world.agents[2].state["inventory"]["Carbon_idx"] == 3  # debt not carried
+    assert env.world.agents[2].state["inventory"]["Carbon_idx"] == 4  # debt not carried
 
 
 def test_reward_switch():

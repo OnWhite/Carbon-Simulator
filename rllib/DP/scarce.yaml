@@ -1,0 +1,14 @@
+# Hard validation problem. With the original config the optimum is to build in
+# every step, so any policy that builds looks perfect. Here certificates are
+# scarce, and the optimum combines building, research, moving and green projects.
+extends: config.yaml
+env:
+  world_size: [2, 2]       # permits are close enough to be worth looking for
+  episode_length: 6
+  period: 3
+  components:
+  - CarbonRedistribution:
+      total_idx: 2         # one certificate a year for three possible builds
+  - Carbon_component:
+      research_setting: ["e^-", 0.7]
+      forget: 3

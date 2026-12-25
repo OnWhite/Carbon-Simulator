@@ -43,11 +43,38 @@ Fixed on `verification-rebuild`: see its commit messages. Fixed here:
 - Evaluation restarted the labour cost warm-up, making labour almost free.
 - The warm-up ran faster with absolute than with relative rewards.
 - The planner log overwrote earlier years with the latest allocation.
+- Penalties were charged before the last production step of each year, so every
+  firm had one unpunished step a year. The DP charged after it.
+- Fixed schedules lost certificates to rounding, so their caps differed. The
+  fractions now carry over to the next year.
 - The `defuat`, `eval` and `test` experiments crashed.
 
 Results produced before these fixes need to be re-run.
 
+## Validation without buckets
+
+The old DP sorted states into 4032 buckets. That pinned research to a single
+value, and after later fixes the solver no longer ran at all, because research
+success and failure could fall into the same bucket. The buckets are gone.
+`rllib/DP/reduced_dp.py` merges states only if their futures are identical,
+which gives the same values as the full DP `rllib/DP/exact_dp.py`.
+
+With the original settings, building in every step is optimal, so agreement
+with the DP showed little. `rllib/DP/scarce.yaml` is a harder problem whose
+optimum uses all four actions.
+
+    PYTHONPATH=. python rllib/RL/train_v2.py --run_dir rllib/exp/verify_v2_s1 --seed 1
+
+## Evaluation
+
+W&B only monitors training. Results come from frozen policies, played on
+held-out episodes with the full labour cost. Intervals are computed across
+training seeds, not episodes.
+
+    PYTHONPATH=. python rllib/evaluate.py --run_dir <run>      # writes evaluation.json
+    PYTHONPATH=. python rllib/compare.py a=<run>,<run> b=<run>,<run>
+
 ## Tests
 
-    python -m pytest                                             # simulator, seconds
+    python -m pytest                                             # about 2 minutes
     PYTHONPATH=. python -m unittest rllib.DP.Unittests rllib.DP.test_parity   # DP, about 5 minutes

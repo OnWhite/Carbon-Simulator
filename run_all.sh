@@ -19,12 +19,12 @@ cd "$(dirname "$0")"
 
 EXP=rllib/exp
 MARL_RUNS=(verify_single_s1 verify_multi_s1 verify_single_s2 verify_multi_s2)
-RL_RUNS=(verify_v2_s1 verify_v2_s2)
+RL_RUNS=(verify_v2_s1 verify_v2_s2 verify_v2_s3 verify_v2_s4 verify_v2_s5)
 ALL_RUNS=("${RL_RUNS[@]}" "${MARL_RUNS[@]}")
 PIDFILE=.run_all.pids
 
 # Tunables -- override from the environment, e.g. HORIZON=12 ./run_all.sh rl
-HORIZON="${HORIZON:-10}"
+HORIZON="${HORIZON:-6}"
 MAX_HOURS="${MAX_HOURS:-8}"
 RL_WORKERS="${RL_WORKERS:-2}"
 
@@ -133,6 +133,7 @@ launch() {                      # launch <name> <cuda_devices|-> <cmd...>
 
 tier_test() {
   log "=== tests (blocking) ==="
+  python3 -m pytest -q
   PYTHONPATH=. python3 -m unittest rllib.DP.Unittests -v
   PYTHONPATH=. python3 -m unittest rllib.DP.test_parity -v
   log "tests passed"
@@ -153,7 +154,7 @@ tier_dp() {
 tier_rl() {
   log "=== V2: single-agent RL vs exact DP (background) ==="
   local seed
-  for seed in 1 2; do
+  for seed in 1 2 3 4 5; do
     launch "verify_v2_s$seed" - \
       python3 -u rllib/RL/train_v2.py \
         --run_dir "$EXP/verify_v2_s$seed" \

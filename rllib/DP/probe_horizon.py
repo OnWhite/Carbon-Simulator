@@ -16,9 +16,9 @@ import argparse
 import time
 from pathlib import Path
 
-from rllib.DP.exact_dp import ExactDP, build
+from rllib.DP.reduced_dp import build
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent / "config.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "scarce.yaml"
 
 
 def probe(config_path: Path, max_t: int, cap: int, solve: bool, min_t: int = 1) -> None:

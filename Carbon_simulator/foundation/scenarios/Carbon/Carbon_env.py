@@ -226,16 +226,10 @@ class Carbon_env(BaseEnvironment):
             self.world.set_agent_loc(agent, r, c)
 
     def scenario_step(self):
-        """
-        Update the state of the world according to whatever rules this scenario
-        implements.
-
-        This gets called in the 'step' method (of base_env) after going through each
-        component step and before generating observations, rewards, etc.
-
-        In this class of scenarios, the scenario step handles stochastic resource
-        regeneration.
-        """
+        """Runs after all components: settle the year on the final balances."""
+        for component in self._components:
+            if hasattr(component, "settle_year"):
+                component.settle_year()
 
     def generate_observations(self):
         """

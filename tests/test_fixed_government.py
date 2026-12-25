@@ -1,4 +1,5 @@
 """A government with a fixed schedule must regulate every firm, every year."""
+import numpy as np
 import pytest
 
 from tests.helpers import env_config, idle_actions, make_env, yearly_certificates
@@ -9,14 +10,22 @@ def fixed(**kw):
 
 
 def test_flat_schedule_supplies_every_firm_equally():
-    # 200 certificates, 10% a year, 90% of it to firms, 5 firms -> floor(3.6)
+    # 200 certificates, 10% a year, 90% of it to firms, 5 firms -> 3.6 each
     years = yearly_certificates(make_env(fixed(years_predefined="flat")))
-    assert years == [[3] * 5] * 10
+    assert all(len(set(firms)) == 1 for firms in years)
+    assert {firms[0] for firms in years} == {3, 4}
+
+
+@pytest.mark.parametrize("schedule", ["flat", "decreasing", "convex"])
+def test_every_schedule_releases_the_same_total(schedule):
+    env = make_env(fixed(years_predefined=schedule))
+    assert np.sum(yearly_certificates(env)) == 180
+    assert env.world.planner.state["remained_idx"] == 0
 
 
 def test_decreasing_schedule_tightens_the_cap():
     totals = [sum(y) for y in yearly_certificates(make_env(fixed(years_predefined="decreasing")))]
-    assert totals == sorted(totals, reverse=True) and totals[0] > totals[-1] > 0
+    assert sum(totals[:5]) > sum(totals[5:]) and totals[0] > totals[-1] > 0
 
 
 def test_grandfathering_is_unequal_and_reaches_every_firm():
@@ -53,14 +62,35 @@ def test_unknown_schedule_is_rejected():
         make_env(fixed(years_predefined="flat", agents_predefined="nope"))
 
 
-def test_budget_ledger_and_shortfall_are_counted_once():
+def test_released_certificates_leave_the_budget():
     env = make_env(fixed(years_predefined="flat"))
     env.reset()
-    env.world.agents[2].state["inventory"]["Carbon_idx"] = -4.0
     env.step(idle_actions(env))
-    planner = env.world.planner.state
-    assert list(planner["settlement_idx"]) == [0, 0, 4, 0, 0]
-    assert planner["remained_idx"] == 200 - (2 + 5 * 3)
+    assert env.world.planner.state["remained_idx"] == 200 - (2 + 5 * 3)
+
+
+def test_shortfall_is_punished_and_counted_once_in_every_year():
+    env = make_env(fixed(years_predefined="flat", fixed_punishment=30))
+    env.reset()
+    for t in range(1, env.episode_length + 1):
+        if t % env.period == 0:
+            env.world.agents[2].state["inventory"]["Carbon_idx"] = -1.0
+        env.step(idle_actions(env))
+    assert env.world.planner.state["settlement_idx"].tolist() == [0, 0, 10, 0, 0]
+    assert env.world.agents[2].state["inventory"]["Coin"] == 20 - 10 * 30
+
+
+def test_production_in_the_last_step_of_a_year_is_punished():
+    env = make_env(fixed(years_predefined="flat", fixed_punishment=30))
+    env.reset()
+    for _ in range(env.period - 1):
+        env.step(idle_actions(env))
+    firm = env.world.agents[0].state
+    firm["inventory"]["Carbon_idx"] = 0
+    actions = idle_actions(env)
+    actions["0"] = 1  # build without a certificate
+    env.step(actions)
+    assert firm["Build"] == 1 and firm["Cum_Punishment"] == 30
 
 
 def test_log_keeps_each_years_allocation():

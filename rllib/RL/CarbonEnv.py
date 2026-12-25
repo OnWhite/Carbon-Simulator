@@ -7,8 +7,9 @@ from pathlib import Path
 import gymnasium as gym
 from gymnasium import spaces
 
-from rllib.DP.DynamicProgram import DPImpl, Action, State
+from rllib.DP.DynamicProgram import DPImpl, Action, State, load_config
 from rllib.DP.exact_dp import start_state
+from rllib.DP.reduced_dp import canonical_state
 
 
 class CarbonEnv(gym.Env):
@@ -23,13 +24,10 @@ class CarbonEnv(gym.Env):
         config = config or {}
 
         cfg_path = Path(
-            config.get(
-                "config_path",
-                "/nas/ucb/sophialudewig/Minimalist/rllib/DP/config.yaml",
-            )
+            config.get("config_path", Path(__file__).resolve().parents[1] / "DP" / "config.yaml")
         )
 
-        cfg = self.load_config(cfg_path)
+        cfg = load_config(cfg_path)
         self.dp = DPImpl(cfg)
 
         # Let a run override the horizon without editing the shared config, so
@@ -57,8 +55,7 @@ class CarbonEnv(gym.Env):
                 2000,  # carbon
                 self.dp.yearsteps,  # research_yearly
                 self.dp.max_timesteps,  # research_count  <-- NEW
-                10000,  # labor
-                *([1.0] * self.max_hist_len),  # research history bits
+                *([2.0] * self.max_hist_len),  # research history: 1 success, 2 forgetting marker
                 self.dp.total_idx,  # total_green
                 1.0,  # on_certificate
                 self.dp.max_timesteps
@@ -78,12 +75,12 @@ class CarbonEnv(gym.Env):
     # Helpers
     # ----------------------------------------------------------------------
 
-    def load_config(self, path: Path) -> Dict[str, Any]:
-        import yaml
-        with open(path, "r") as f:
-            return yaml.safe_load(f)
-
     def _state_to_obs(self, s: State) -> np.ndarray:
+        """The merged state: the agent sees exactly what matters for the future.
+
+        Past labour is left out, since it never changes the best action.
+        """
+        s = canonical_state(self.dp, s)
         rh = list(s.research_history)
         if len(rh) < self.max_hist_len:
             rh += [0] * (self.max_hist_len - len(rh))
@@ -96,28 +93,12 @@ class CarbonEnv(gym.Env):
                 s.carbon,
                 s.research_yearly,
                 s.research_count,
-                s.labor,
                 *rh,
                 s.total_green,
                 s.on_certificate,
                 s.timestep,
             ],
             dtype=np.float32,
-        )
-
-    def _obs_to_state(self, obs: np.ndarray) -> State:
-        rh = tuple(int(obs[5 + i]) for i in range(self.max_hist_len))
-
-        return State(
-            coin=float(obs[0]),
-            carbon=float(obs[1]),
-            research_yearly=int(obs[2]),
-            research_count=int(obs[3]),
-            labor=float(obs[4]),
-            research_history=rh,
-            total_green=float(obs[5 + self.max_hist_len]),
-            on_certificate=int(obs[6 + self.max_hist_len]),
-            timestep=int(obs[7 + self.max_hist_len]),
         )
 
     # ----------------------------------------------------------------------
@@ -201,8 +182,5 @@ class CarbonEnv(gym.Env):
     def get_action(self, action_idx: int) -> Action:
         """Get Action dataclass from action index."""
         return self.actions[action_idx]
-    def get_state(self,state_idx) -> State:
-        """Get State dataclass from state index."""
-        return self.dp.index_to_state(state_idx)
     def get_max_timesteps(self) ->int:
         return self.dp.max_timesteps

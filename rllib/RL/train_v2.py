@@ -40,12 +40,13 @@ from ray.rllib.algorithms import ppo
 from ray.tune.registry import register_env
 
 from rllib.DP.DynamicProgram import DPImpl, State, load_config
-from rllib.DP.exact_dp import ExactDP, state_key
+from rllib.DP.exact_dp import state_key
+from rllib.DP.reduced_dp import ReducedDP
 from rllib.DP.verify import verify, optimal_action_of, git_sha
 from rllib.RL.CarbonEnv import CarbonEnv
 
 REPO = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = REPO / "rllib" / "DP" / "config.yaml"
+DEFAULT_CONFIG = REPO / "rllib" / "DP" / "scarce.yaml"
 
 
 # ----------------------------------------------------------------------
@@ -84,7 +85,7 @@ def wandb_auth() -> bool:
 # Turning a trained network into the `action_of` callable verify.py wants
 # ----------------------------------------------------------------------
 
-def policy_action_table(algo, env: CarbonEnv, ex: ExactDP, batch: int = 4096):
+def policy_action_table(algo, env: CarbonEnv, ex: ReducedDP, batch: int = 4096):
     """Greedy action for every reachable decision state, batched.
 
     One forward pass per state would be ~700k separate calls at T=10. Batching
@@ -112,8 +113,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run_dir", type=Path, required=True)
     ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    ap.add_argument("--horizon", type=int, default=10,
-                    help="T. Must match the horizon V1 is solved at.")
+    ap.add_argument("--horizon", type=int, default=None,
+                    help="Number of steps T; default: episode_length of the config.")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--iterations", type=int, default=2000)
     ap.add_argument("--max-hours", type=float, default=2.0)
@@ -127,6 +128,8 @@ def main() -> None:
 
     sha = git_sha(REPO)
     tier = "v2-rl"
+    if args.horizon is None:
+        args.horizon = int(load_config(args.config)["env"]["episode_length"])
     env_config = {"config_path": str(args.config), "horizon": args.horizon}
 
     # ---- V1 first: the benchmark this run is measured against ----------
@@ -135,7 +138,7 @@ def main() -> None:
     cfg = load_config(args.config)
     dp = DPImpl(cfg)
     gamma = float(cfg.get("agent_policy", {}).get("gamma", 0.998))
-    ex = ExactDP(dp, horizon=args.horizon, gamma=gamma)
+    ex = ReducedDP(dp, horizon=args.horizon, gamma=gamma)
     ex.enumerate_reachable()
     ex.solve()
     v_star = ex.values[0][state_key(ex.start_state())]

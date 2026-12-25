@@ -120,9 +120,18 @@ class CarbonRedistribution(BaseComponent):
 
         certificates = [0] * self.n_agents
         for agent, weight in zip(firms, weights):
-            # The epsilon keeps float error from flooring a whole number down.
-            certificates[agent.idx] = int(pool * weight / sum(weights) + 1e-9)
-        return certificates, int(year_idx * self.env_idx_percent + 1e-9)
+            certificates[agent.idx] = self._whole(agent.idx, pool * weight / sum(weights))
+        return certificates, self._whole("permits", year_idx * self.env_idx_percent)
+
+    def _whole(self, account, amount):
+        """Round down, but carry the fraction to next year instead of losing it.
+
+        Otherwise the cap would depend on how a schedule happens to round.
+        """
+        owed = self._fractions.get(account, 0.0) + amount
+        whole = int(owed + 1e-9)
+        self._fractions[account] = owed - whole
+        return whole
 
     def _hand_out(self):
         """Give each firm its new certificates, on top of banked ones if allowed."""
@@ -172,11 +181,6 @@ class CarbonRedistribution(BaseComponent):
 
         # divided idx at start of years # when does this start counting at 0 or at 1?
         if (world.timestep - 1) % self.period == 0:
-            for agent in world.agents:
-                if agent.state["inventory"]["Carbon_idx"] < 0:
-                    self.world.planner.state["settlement_idx"][agent.idx] -= agent.state["inventory"]["Carbon_idx"]
-                    # when in the negative, the overspending of emissions gets logged per agent
-
             if self.planner_mode == "active":
                 idx_action = []
                 total_percent = 0
@@ -264,26 +268,30 @@ class CarbonRedistribution(BaseComponent):
             })
         else:
             self.log.append([])
-        if self.world.timestep  % self.period == 0:
-            # punishment at end of years#
-            for agent in world.agents:
 
-                if agent.state["inventory"]["Carbon_idx"] < 0:
-                    punishment = world.planner.state["punishment"] * abs(agent.state["inventory"]["Carbon_idx"])
-                    agent.state["inventory"]["Coin"] -= punishment
-                    agent.state["endogenous"]["Costs"] += punishment
-                    agent.state["Cum_Punishment"] += punishment
+    def settle_year(self):
+        """Charge firms for uncovered emissions at the end of each year.
 
-            sum_Er = 0
-            for agent in world.agents:
-                sum_Er += agent.state["Carbon_emission_rate"]
+        The scenario calls this after every component has acted. Settling in
+        component_step would come before the last production step of the year
+        and leave its emissions unpunished.
+        """
+        world = self.world
+        if world.timestep % self.period != 0:
+            return
+        planner = world.planner.state
+        for agent in world.agents:
+            shortfall = max(0.0, -agent.state["inventory"]["Carbon_idx"])
+            penalty = planner["punishment"] * shortfall
+            agent.state["inventory"]["Coin"] -= penalty
+            agent.state["endogenous"]["Costs"] += penalty
+            agent.state["Cum_Punishment"] += penalty
+            planner["settlement_idx"][agent.idx] += shortfall
 
-            world.planner.state["average_Er"] = sum_Er / world.n_agents
-            assert 0 <= world.planner.state["average_Er"] <= 1
-
-            self.log.append({
-                "settlement_idx": self.world.planner.state["settlement_idx"].copy(),
-            })
+        planner["average_Er"] = sum(
+            agent.state["Carbon_emission_rate"] for agent in world.agents) / world.n_agents
+        assert 0 <= planner["average_Er"] <= 1
+        self.log.append({"settlement_idx": planner["settlement_idx"].copy()})
 
     def generate_observations(self):
         """This component does not add any observations."""
@@ -347,6 +355,7 @@ class CarbonRedistribution(BaseComponent):
     def additional_reset_steps(self):
 
         world = self.world
+        self._fractions = {}
 
         world.planner.state["punishment"] = self.fixed_punishment if self.fixed_punishment else 100
         world.planner.state["year_num"] = 0

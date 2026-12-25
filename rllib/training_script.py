@@ -6,16 +6,12 @@ import ray
 import sys
 from collections import defaultdict
 import time
-from callback import InfoMetricsCallback, ProfilingCallbacks, ResultInfoMetricsCallback
+from rllib.callback import InfoMetricsCallback, ProfilingCallbacks, ResultInfoMetricsCallback
 import matplotlib.pyplot as plt
 import numpy as np
 import wandb
-from rllib.Comparisons import eval_marl, eval_dp
-from rllib.DP.DynamicProgram import DPImpl, load_config
-from rllib.RL.CarbonEnv import CarbonEnv
 from rllib.config import load_run_config
 from rllib.evaluation import evaluation_env_config
-from rllib.RL.train_file import compare_rl_vs_dp, compare_rl_to_dp
 import json
 
 import shutil
@@ -65,13 +61,12 @@ def _wandb_auth():
     print(f"[wandb] key configured from environment ({len(key)} chars)")
 
 
-_wandb_auth()
-from torch_models import ConvRnn
+from rllib.torch_models import ConvRnn
 
 from ray import train
-import utils.saving as saving
+import rllib.utils.saving as saving
 import yaml
-from env_wrapper import RLlibEnvWrapper
+from rllib.env_wrapper import RLlibEnvWrapper
 from ray.rllib.algorithms.ppo import PPOConfig
 from ray.tune.logger import NoopLogger, pretty_print
 import pathlib
@@ -115,8 +110,11 @@ def process_args():
     return run_directory, run_configuration
 
 
-def build_trainer(run_configuration, tune_params=None):
-    """Finalize the trainer config by combining the sub-configs."""
+def build_trainer(run_configuration, tune_params=None, evaluation_only=False):
+    """Finalize the trainer config by combining the sub-configs.
+
+    evaluation_only builds just the policies, on the CPU, in this process.
+    """
     trainer_config = run_configuration.get("trainer")
     if tune_params:
         trainer_config.update(tune_params)
@@ -193,10 +191,14 @@ def build_trainer(run_configuration, tune_params=None):
         }
     )
 
+    if evaluation_only:
+        trainer_config.update({"num_workers": 0, "num_gpus": 0, "evaluation_num_workers": 0,
+                               "env_config": evaluation_env_config(env_config)})
+
     def logger_creator(config):
         return NoopLogger({}, "/tmp")
 
-    if run_config["general"].get("eval_only", False):
+    if run_configuration["general"].get("eval_only", False):
         ppo_trainer = PPOConfig().update_from_dict(trainer_config).callbacks(
             lambda: ResultInfoMetricsCallback(worker_id=1)).reporting(keep_per_episode_custom_metrics=False,
                                                                       metrics_num_episodes_for_smoothing=50).build(
@@ -461,47 +463,11 @@ def run_single_episode_and_plot(trainer, run_dir):
     logger.info(f"Final episode line plots logged to wandb ({len(agent_metrics)} agents)")
 
 
-def run_dp_comparison(trainer, run_config, run_dir):
-    """Compare RL policy against DP baseline."""
-
-    logger.info("Running DP comparison...")
-
-    # === FIX-1: DP uses its own environment (CarbonEnv), MARL uses RLlibEnvWrapper ===
-    config_path = pathlib.Path(__file__).resolve().parent / "DP" / "config.yaml"
-    dp = DPImpl(load_config(pathlib.Path(config_path)))
-    dp.solve_mdp()
-
-    # DP environment (simple analytical env)
-    dp_env = CarbonEnv({"config_path": str(config_path)})
-
-    # MARL environment (multiagent wrapper with correct observation structure)
-    marl_env = RLlibEnvWrapper({
-        "env_config_dict": run_config.get("env"),
-        "num_envs_per_worker": 1,  # single rollout for eval
-    })
-
-    # === FIX-2: Use the correct environments for each evaluation ===
-    reward, marl_mean, marl_std = eval_marl(trainer, marl_env, 20)  # MARL on RLlibEnvWrapper
-    dp_mean, dp_std = eval_dp(dp, dp_env)  # DP on CarbonEnv
-
-    # === FIX-3: return structured JSON, not a long string ===
-    comparison_results = {
-        "marl_mean": float(marl_mean),
-        "marl_std": float(marl_std),
-        "dp_mean": float(dp_mean),
-        "dp_std": float(dp_std),
-        "difference": float(marl_mean - dp_mean),
-        "MARL_rewards": reward.tolist(),
-    }
-
-    logger.info("DP comparison completed.")
-    return comparison_results
-
-
 if __name__ == "__main__":
     try:
         # Process the args first
         run_dir, run_config = process_args()
+        _wandb_auth()
 
         # Initialize Ray with temp directory
         ray.init(
