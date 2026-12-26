@@ -40,40 +40,32 @@ def isoelastic_coin_minus_labor(
     return util
 
 
-def _planner_welfare(coin_endowments):
-    """Social welfare term of the planner objective, by agent count.
-
-    Single agent: welfare is that firm's profit. Equality is undefined for
-    one agent (the Gini normaliser ((n-1)/n) is zero) and productivity/n
-    collapses to the same number, so the richer form buys nothing here.
-
-    Multi agent: the equality * productivity objective, which is what
-    actually distinguishes a cap-and-trade planner from a profit maximiser.
-    This branch used to be missing -- the planner scored
-    world.agents[0] alone, so with n_agents=5 it optimised one firm's
-    profit and was blind to the other four.
-    """
-    coin_endowments = np.asarray(coin_endowments, dtype=float)
-    n_agents = len(coin_endowments)
-
-    if n_agents == 1:
-        return float(coin_endowments[0])
-
-    return get_equality(coin_endowments) * (get_productivity(coin_endowments) / n_agents)
-
-
 def planner_strategy(coin_endowments, mobile_idx, remained_idx, mobile_coefficient):
-    """remained idx is the indext that is still left for the planner to allocate"""
+    """Objective of the planner: equality * mean coin, reduced by uncovered emissions.
 
-    idx_used_mobile = np.exp(sum([-1 * mobile_coefficient * idx for idx in
-                                  mobile_idx]))  # if agents spend more than allocated index, this term decreases to <1 other >1
-    idx_overspent = min(0, remained_idx)  # Penalty for overspending index by the planner
+    mobile_idx: uncovered emissions per firm. remained_idx: certificates left.
 
-    util = _planner_welfare(coin_endowments) * idx_used_mobile - 50.0 * idx_overspent ** 2
-    return util
+    With mean coin >= 0 this is the objective of the thesis:
+        equality * mean * exp(-c * uncovered)
+    With mean coin < 0 that product has the wrong sign: more uncovered emissions
+    and less equality would move it towards zero and so be rewarded. There both
+    factors f are mirrored to 2 - f, so they make a loss worse. The two cases
+    meet at 0.
+    """
+    coin = np.asarray(coin_endowments, dtype=float)
+    mean = get_productivity(coin) / len(coin)
+    factors = [get_equality(coin), np.exp(-mobile_coefficient * np.sum(mobile_idx))]
+    if mean < 0:
+        factors = [2 - f for f in factors]
+
+    idx_overspent = min(0, remained_idx)  # certificates released beyond the budget
+    return float(mean * factors[0] * factors[1] - 50.0 * idx_overspent ** 2)
+
 
 def get_gini(endowments):
-
+    """Inequality from 0 to 1. Debt counts as owning nothing: with negative
+    values the Gini index leaves that range and can even change its sign."""
+    endowments = np.maximum(np.asarray(endowments, dtype=float), 0)
     n_agents = len(endowments)
 
     # ((n-1)/n) is 0 for a single agent, which turned the division below
@@ -109,19 +101,9 @@ def get_productivity(coin_endowments):
     return np.sum(coin_endowments)
 
 def planner_metrics(coin_endowments, mobile_idx, remained_idx, mobile_coefficient):
-    coin_endowments = np.asarray(coin_endowments, dtype=float)
-    n_agents = len(coin_endowments)
-
-    idx_used_mobile = np.exp(sum([-1 * mobile_coefficient * idx for idx in
-                                  mobile_idx]))  # if agents spend more than allocated index, this term decreases to <1 other >1
-    idx_overspent = min(0, remained_idx)  # Penalty for overspending index by the planner
-
-    util = _planner_welfare(coin_endowments) * idx_used_mobile - 50.0 * idx_overspent ** 2
-
-    planner_metrix = {
-        "util": util,
-        "prod": get_productivity(coin_endowments) / n_agents,
+    return {
+        "util": planner_strategy(coin_endowments, mobile_idx, remained_idx, mobile_coefficient),
+        "prod": get_productivity(coin_endowments) / len(coin_endowments),
         "equality": get_equality(coin_endowments),
-        "mobile_idx_used": mobile_idx
+        "mobile_idx_used": mobile_idx,
     }
-    return planner_metrix

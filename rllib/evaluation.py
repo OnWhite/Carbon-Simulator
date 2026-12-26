@@ -62,7 +62,7 @@ def play_episode(env, act, seed):
         "penalties": penalties,
         "coin_per_firm": float(coin.mean()),
         "firms_in_debt": int((coin < 0).sum()),
-        "equality": float(rewards.get_equality(np.maximum(coin, 0))),  # debt counts as 0
+        "equality": float(rewards.get_equality(coin)),  # debt counts as 0
         "utility_per_firm": float(np.mean([env.curr_optimization_metric[a.idx] for a in firms])),
         "labour_per_firm": sum(a.state["endogenous"]["Labor"] for a in firms) / n,
         "green_projects": float(np.sum(env.world.maps.get("Green_project"))),

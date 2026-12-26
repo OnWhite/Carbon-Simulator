@@ -13,36 +13,11 @@ import numpy as np
 from ray.rllib.algorithms.callbacks import DefaultCallbacks
 from ray.rllib.evaluation.episode import Episode
 
+from Carbon_simulator.foundation.scenarios.utils.rewards import get_gini
+
 logging.basicConfig(stream=sys.stdout, format="%(asctime)s %(message)s")
 logger = logging.getLogger("main")
 logger.setLevel(logging.DEBUG)
-
-
-def get_gini(endowments):
-    n_agents = len(endowments)
-
-    # Inequality among a single agent is undefined: the scale factor
-    # (n-1)/n is 0 at n=1, so the division produced NaN on every episode of
-    # the isolated arm. Zero is the meaningful value -- one firm holds all of
-    # a one-firm economy.
-    if n_agents < 2:
-        return 0.0
-
-    if n_agents < 30:  # Slower. Accurate for all n.
-        diff_ij = np.abs(
-            endowments.reshape((n_agents, 1)) - endowments.reshape((1, n_agents))
-        )
-        diff = np.sum(diff_ij)
-        norm = 2 * n_agents * endowments.sum(axis=0)
-        unscaled_gini = diff / (norm + 1e-10)
-        gini = unscaled_gini / ((n_agents - 1) / n_agents)
-        return gini
-
-    # Much faster. Slightly overestimated for low n.
-    s_endows = np.sort(endowments)
-    return 1 - (2 / (n_agents + 1)) * np.sum(
-        np.cumsum(s_endows) / (np.sum(s_endows) + 1e-10)
-    )
 
 
 def _env_id_of(episode):

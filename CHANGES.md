@@ -45,6 +45,9 @@ Fixed on `verification-rebuild`: see its commit messages. Fixed here:
 - The planner log overwrote earlier years with the latest allocation.
 - Penalties were charged before the last production step of each year, so every
   firm had one unpunished step a year. The DP charged after it.
+- When firms were in debt on average, the learned government was rewarded for
+  uncovered emissions and inequality. Its objective is unchanged as long as no
+  firm is in debt.
 - Fixed schedules lost certificates to rounding, so their caps differed. The
   fractions now carry over to the next year.
 - The `defuat`, `eval` and `test` experiments crashed.
