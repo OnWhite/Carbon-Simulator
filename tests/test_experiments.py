@@ -138,3 +138,23 @@ def test_kill_group_stops_only_the_run_it_belongs_to(monkeypatch, runs):
     assert child.poll() is None
     ex.kill_group(run, status)
     assert child.wait(timeout=5) == -9
+
+
+def test_stuck_step_is_killed(monkeypatch, runs):
+    run = fake(monkeypatch, runs, "import time; time.sleep(60)")
+    # The command must name the run, as real ones do.
+    monkeypatch.setattr(ex, "commands", lambda d, c: [
+        [ex.sys.executable, "-c", "import time; time.sleep(60)", str(d)]])
+    monkeypatch.setattr(ex, "SPARE_HOURS", 1 / 3600)
+    monkeypatch.setattr(ex, "QUICK_FAILURE", 0)
+    began = time.time()
+    ex.run_job(run, "cpu")
+    assert time.time() - began < 20
+    state, s = ex.state_of(run)
+    assert state == "failed" and "stuck" in s["error"]
+
+
+def test_processes_use_one_thread(monkeypatch, runs):
+    run = fake(monkeypatch, runs, "import os; print('threads', os.environ['OMP_NUM_THREADS'])")
+    ex.run_job(run, "cpu")
+    assert "threads 1" in (run / "stdout.log").read_text()

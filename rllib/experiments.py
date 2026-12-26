@@ -36,6 +36,7 @@ RUNS = Path(os.environ.get("CARBON_RUNS", REPO / "runs"))
 HEARTBEAT = 20          # seconds between signs of life
 DEAD_AFTER = 180        # no sign of life from the job itself
 STALLED_AFTER = 1200    # the job lives, but training does not advance
+SPARE_HOURS = 1.0       # a step this far over its budget is stuck and gets killed
 QUICK_FAILURE = 900     # only failures within 15 minutes are retried
 
 
@@ -144,6 +145,10 @@ def run_job(run_dir, gpu):
            # Ray refuses to spill on disks over 95% full, however large they are.
            # disk_problem() checks the free space in GB instead.
            "RAY_local_fs_capacity_threshold": "0.99"}
+    # The networks are tiny. By default each process starts a thread per core, and
+    # on a shared machine with 128 cores they mostly wait for each other.
+    env.update({name: "1" for name in (
+        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")})
     if gpu != "cpu":
         env["CUDA_VISIBLE_DEVICES"] = gpu
 
@@ -156,10 +161,16 @@ def run_job(run_dir, gpu):
                 process = subprocess.Popen(command, cwd=REPO, env=env, stdout=f, stderr=f,
                                            start_new_session=True)
             report(child=process.pid)
+            hours = SPARE_HOURS + (config["job"].get("hours", 0) if step == "train" else 0)
+            deadline = time.time() + hours * 3600
             while process.poll() is None:
                 time.sleep(min(HEARTBEAT, 2 if time.time() - status["started"] < 60 else HEARTBEAT))
                 report()
                 trim_log(log)
+                if time.time() > deadline:
+                    kill_group(run_dir, status)
+                    process.wait()
+                    return f"{step} was stuck: killed after {hours:g} h"
             kill_group(run_dir, status)  # leftover Ray workers
             if process.returncode:
                 return f"{step} exited with code {process.returncode}"

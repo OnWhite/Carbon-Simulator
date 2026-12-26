@@ -7,6 +7,7 @@ Writes <run_dir>/evaluation.json. Compare runs with rllib/compare.py.
 import argparse
 import json
 import re
+import time
 from pathlib import Path
 
 from Carbon_simulator import foundation
@@ -71,10 +72,13 @@ def main():
     env_config["dense_log_frequency"] = None
     env = foundation.make_env_instance(**env_config)
     act = rllib_policy(trainer, sample=args.sample)
-    episodes = []
+    episodes, began = [], time.time()
     for seed in eval_seeds(args.episodes, args.split):
         torch.manual_seed(seed)
         episodes.append(play_episode(env, act, seed))
+        if len(episodes) in (1, 2) or len(episodes) % 10 == 0:
+            print(f"evaluated {len(episodes)}/{args.episodes} episodes, "
+                  f"{(time.time() - began) / len(episodes):.1f} s each", flush=True)
 
     result = {
         "commit": git_sha(), "checkpoint": str(agent), "training_seed": config["trainer"]["seed"],
