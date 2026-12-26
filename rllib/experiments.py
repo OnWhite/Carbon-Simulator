@@ -114,7 +114,8 @@ def kill_group(run_dir, status):
     if not pid or status.get("host") != socket.gethostname():
         return
     # The main process may be gone while its workers live, so look at the group.
-    listing = subprocess.run(["ps", "-Ao", "pgid=,command="], capture_output=True, text=True).stdout
+    # Two -o options: Linux reads "pgid=,command=" as one column with a title.
+    listing = subprocess.run(["ps", "-A", "-ww", "-o", "pgid=", "-o", "command="], capture_output=True, text=True).stdout
     members = [line.split(None, 1)[-1] for line in listing.splitlines() if line.split(None, 1)[0] == str(pid)]
     if any(str(run_dir) in m or job_tmp(run_dir).name in m or m.startswith("ray::") for m in members):
         try:
