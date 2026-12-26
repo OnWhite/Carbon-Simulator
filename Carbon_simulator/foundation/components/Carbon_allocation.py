@@ -57,7 +57,8 @@ class CarbonRedistribution(BaseComponent):
 
         self.step_count = 0
 
-        # None (or 0) lets the planner choose the penalty, from 0 to 100.
+        # Learned government: None (or 0) lets it choose the penalty, 0 to 100.
+        # Fixed government: the penalty itself, where 0 means no enforcement.
         self.fixed_punishment = int(fixed_punishment or 0)
         assert self.fixed_punishment >= 0
 
@@ -357,7 +358,8 @@ class CarbonRedistribution(BaseComponent):
         world = self.world
         self._fractions = {}
 
-        world.planner.state["punishment"] = self.fixed_punishment if self.fixed_punishment else 100
+        # A learned penalty replaces this before the first production step.
+        world.planner.state["punishment"] = self.fixed_punishment
         world.planner.state["year_num"] = 0
 
         world.planner.state["remained_idx"] = float(self.total_idx)

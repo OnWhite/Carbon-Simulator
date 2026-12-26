@@ -42,6 +42,7 @@ from ray.tune.registry import register_env
 from rllib.DP.DynamicProgram import DPImpl, State, load_config
 from rllib.DP.exact_dp import state_key
 from rllib.DP.reduced_dp import ReducedDP
+from rllib.progress import Progress
 from rllib.DP.verify import verify, optimal_action_of, git_sha
 from rllib.RL.CarbonEnv import CarbonEnv
 
@@ -187,11 +188,16 @@ def main() -> None:
     )
 
     deadline = time.time() + args.max_hours * 3600 if args.max_hours > 0 else None
+    progress = Progress(args.run_dir)
     for i in range(args.iterations):
+        if progress.stop_requested():
+            break
         if deadline and time.time() >= deadline:
             print(f"[v2] wall-clock budget of {args.max_hours} h reached.")
             break
         r = algo.train()
+        progress.update(i + 1, env_steps=r["timesteps_total"],
+                        reward_firm=r.get("episode_reward_mean", float("nan")))
         wandb.log({
             "env_steps": r["timesteps_total"],
             "episodes": r["episodes_total"],

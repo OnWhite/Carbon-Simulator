@@ -8,3 +8,7 @@ __pycache__/
 /rllib/DP/*.lz4
 /rllib/DP/solved_*
 /rllib/DP/*.log
+# Experiment output
+/runs/
+wandb/
+rllib_profiles/

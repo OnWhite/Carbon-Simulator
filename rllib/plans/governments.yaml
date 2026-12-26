@@ -1,0 +1,34 @@
+# Main experiment: the same market under different cap-and-trade governments.
+# All fixed governments release the same total. Set the PPO settings chosen in
+# `tune` under `common` first, and the hours from what `pilot` shows.
+base: ../configs/multi_agent.yaml
+seeds: [1, 2, 3, 4, 5]
+hours: 5
+common: {}
+variants:
+  flat: &fixed
+    general: {train_planner: false}
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+  unregulated:                      # same certificates, but no penalty
+    <<: *fixed
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat, fixed_punishment: 0}
+  decreasing:
+    <<: *fixed
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: decreasing}
+  grandfathering:                   # larger emitters get more certificates
+    <<: *fixed
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat, agents_predefined: grandfathering_e}
+  banking:                          # unused certificates carry over
+    <<: *fixed
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat, banking: true}
+  learned: {}

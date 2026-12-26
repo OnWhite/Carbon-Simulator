@@ -46,6 +46,12 @@ def table(groups):
         cells = [fmt(interval(data[n][m])) for n in names]
         cells += [fmt(difference(data[names[0]][m], data[n][m])) for n in names[1:]]
         lines.append(f"| {m} | " + " | ".join(cells) + " |")
+    for name, dirs in groups.items():
+        for d in dirs:
+            reached = json.loads((Path(d) / "evaluation.json").read_text()).get("labour_weight")
+            if reached is not None and reached < 0.95:
+                lines.append(f"\nWARNING: {name}, {Path(d).name}: training only reached {reached:.0%} "
+                             "of the labour cost used here, so it needs a longer run")
     return "\n".join(lines)
 
 

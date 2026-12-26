@@ -74,6 +74,10 @@ training seeds, not episodes.
     PYTHONPATH=. python rllib/evaluate.py --run_dir <run>      # writes evaluation.json
     PYTHONPATH=. python rllib/compare.py a=<run>,<run> b=<run>,<run>
 
+## Running experiments
+
+`rllib/experiments.py` replaces `run_all.sh` and `train.sh`. See `EXPERIMENTS.md`.
+
 ## Tests
 
     python -m pytest                                             # about 2 minutes

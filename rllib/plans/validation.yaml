@@ -1,0 +1,7 @@
+# Does RL find the exact optimum of the hard problem? Firm PPO against the DP.
+kind: validation
+base: ../DP/scarce.yaml
+seeds: [1, 2, 3, 4, 5]
+hours: 0.5
+variants:
+  scarce: {}

@@ -1,0 +1,60 @@
+# Experiment plan (cap and trade)
+
+| Order | Plan | Question | Runs | Hours each |
+|---|---|---|---|---|
+| 1 | `validation` | Does PPO find the exact optimum of the hard problem? | 5 seeds | 0.5 |
+| 2 | `tune` | Which PPO settings work best? | 6 settings x 2 seeds | 1.5 |
+| 3 | `pilot` | Do five-firm runs converge in time? How much do seeds vary? | 2 governments x 2 seeds | 4 |
+| 4 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
+
+1 to 3 are the first night. 4 follows once they have been looked at.
+
+## Commands
+
+    export PYTHONPATH=.
+    python rllib/experiments.py check validation tune pilot      # tiny version of every run
+    python rllib/experiments.py start validation tune pilot      # returns; safe to log out
+    python rllib/experiments.py status validation tune pilot --watch
+    python rllib/experiments.py errors validation tune pilot
+    python rllib/experiments.py compare validation tune pilot
+
+Default: GPUs 0-3, one run each, about 8 CPU cores per run. Change with
+`--gpus 0,1 --per-gpu 2`. Under Slurm, use `start ... --foreground` inside the
+job; submitting it again continues with the runs that are missing.
+
+## Rules for seeds and tuning
+
+- Tuning and pilot use training seeds 101, 102 and their own evaluation
+  episodes. Results use seeds 1 to 5 and the test episodes.
+- Tune once, with one firm and a fixed government. Use the chosen settings for
+  every government, so none is tuned more than another.
+- Two seeds only rule out bad settings. If the best ones are close, keep the
+  baseline or add seeds 103 to 105 to the plan and run `start tune` again.
+- The unit of evidence is the training seed, not the episode.
+- `LABOUR` in `status` must reach about 100%. Below 95%, training used cheaper
+  labour than evaluation; `compare` warns, and the run needs more hours.
+
+## Before starting `governments`
+
+1. Copy the chosen settings into `common:` in `rllib/plans/governments.yaml`.
+2. Check in the pilot's `progress.jsonl` that rewards have levelled off. If
+   not, raise `hours`.
+3. If two seeds of one government differ more than the governments do, five
+   seeds will not be enough.
+
+## What is stored
+
+| Kept per run | For |
+|---|---|
+| `config.yaml`, `manifest.json` | exact settings and commit |
+| `progress.jsonl` | all metrics, every 10 iterations |
+| 6 checkpoints, spread over training | evaluation, going back in time |
+| 5 full episode logs, spread over training | what the firms actually did |
+| `stdout.log`, at most 20 MB (start and end stay) | debugging |
+| `error.txt`, only after a crash | end of the log and of Ray's worker logs |
+| `evaluation.json` | results |
+
+Ray's temporary files go to `/scratch/$USER/cb_*` and are deleted after each
+run. Local W&B files are deleted after a successful run with W&B online.
+No new run starts if less than 20 GB is free or `runs/` exceeds 20 GB
+(`--min-free-gb`, `--max-gb`); running ones continue.

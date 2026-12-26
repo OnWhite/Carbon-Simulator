@@ -6,12 +6,13 @@ import ray
 import sys
 from collections import defaultdict
 import time
-from rllib.callback import InfoMetricsCallback, ProfilingCallbacks, ResultInfoMetricsCallback
+from rllib.callback import InfoMetricsCallback, ResultInfoMetricsCallback
 import matplotlib.pyplot as plt
 import numpy as np
 import wandb
 from rllib.config import load_run_config
 from rllib.evaluation import evaluation_env_config
+from rllib.progress import Progress, average_workers, thin
 import json
 
 import shutil
@@ -74,8 +75,9 @@ import pathlib
 # The cluster keeps temporary files on /scratch. Elsewhere use /tmp: the path
 # must stay short, because Ray's socket paths are limited to 107 characters.
 _user = os.environ.get("USER", "user")
-BASE = f"/scratch/{_user}" if os.path.isdir("/scratch") else f"/tmp/carbon_{_user}"
-TMP_DIR = os.path.join(BASE, "ray_tmp")
+BASE = os.environ.get("CARBON_TMP") or (
+    f"/scratch/{_user}" if os.path.isdir("/scratch") else f"/tmp/carbon_{_user}")
+TMP_DIR = os.path.join(BASE, "ray")  # short: see experiments.py
 SPILL_DIR = os.path.join(BASE, "ray_spill")
 
 pathlib.Path(TMP_DIR).mkdir(parents=True, exist_ok=True)
@@ -244,7 +246,7 @@ def set_up_dirs_and_maybe_restore(run_directory, run_configuration, trainer_obj)
                 "found/loaded!",
                 run_directory,
             )
-            sys.exit()
+            sys.exit(1)
 
         # === Trainer-specific counters ===
         training_step_last_ckpt = (
@@ -351,17 +353,6 @@ def plot_reward(run_directory, reward_a, reward_p):
     fig_dir = run_directory + "/reward_p.jpg"
     fig2.savefig(fig_dir)
     plt.close()
-
-
-def tune_train(config, run_dir="exp", run_config=None):
-    run_config["trainer"].update(config)
-    trainer = build_trainer(run_config)
-    while True:
-        result = trainer.train()
-        agent_reward = result.get('policy_reward_mean', {}).get('a', 0)
-        train.report({
-            "agent_reward": agent_reward,
-        })
 
 
 def log_custom_metrics(result, mode="custom_metrics"):
@@ -473,7 +464,7 @@ if __name__ == "__main__":
         ray.init(
             log_to_driver=True,
             include_dashboard=False,
-            object_store_memory=8 * 1024 ** 3,
+            object_store_memory=int(run_config["general"].get("object_store_gb", 4) * 1024 ** 3),
             _temp_dir=TMP_DIR,  # belt-and-suspenders with RAY_TMPDIR
             _system_config={
                 "object_spilling_config": json.dumps({
@@ -528,7 +519,7 @@ if __name__ == "__main__":
 
         wandb.init(
             project=os.environ.get("WANDB_PROJECT", "carbon-verification"),
-            group=_tier,                      # grouping gives one line + seed band per tier
+            group="{plan}/{variant}".format(**run_config["job"]) if "job" in run_config else _tier,                      # grouping gives one line + seed band per tier
             job_type="train",
             name=f"{_tier}-s{_seed}",
             tags=[f"tier={_tier}", f"n_agents={_n_agents}", f"arm={_arm}",
@@ -562,10 +553,7 @@ if __name__ == "__main__":
         # ======================
         dense_log_frequency = run_config["general"].get("dense_log_frequency", 0)
         ckpt_frequency = run_config["general"].get("ckpt_frequency_steps", 0)
-        global_step = int(step_last_ckpt)
         step_last_log = 0
-
-        reward_result_a, reward_result_p = [], []
 
         if run_config["general"].get("eval_only", False):
             logger.info("Running in evaluation-only mode — no training will occur.")
@@ -623,98 +611,63 @@ if __name__ == "__main__":
 
             logger.info(f"Final episode line plots logged to wandb ({len(agent_metrics)} agents)")
             sys.exit(0)
-        if False:
-            search_space = {
-                "lr": tune.loguniform(1e-5, 5e-4),
-                "entropy_coeff": tune.uniform(0.005, 0.01),  # Add entropy decay schedule if possible
-                "num_sgd_iter": tune.choice([5, 10]),
-                "grad_clip": tune.uniform(0.5, 3.0),
-                "vf_loss_coeff": tune.uniform(0.05, 0.1),
-                "clip_param": tune.uniform(0.1, 0.2),  # Smaller for more stable updates
-                "lambda": tune.uniform(0.95, 0.99),
-            }
-
-            algo = OptunaSearch(
-                metric="agent_reward",
-                mode="max"
-            )
-            scheduler = ASHAScheduler(
-                metric="agent_reward",
-                mode="max",
-                max_t=500,
-                grace_period=100,  # Evaluate very early
-                reduction_factor=2,
-            )
-            pgf = PlacementGroupFactory(
-                [{"CPU": 4, "GPU": 1.0}] + [{"CPU": 4}] * 7
-            )
-
-            tune.run(
-                tune.with_parameters(tune_train, run_dir=run_dir, run_config=run_config),
-                resources_per_trial=pgf,
-                config=search_space,
-                num_samples=5,
-                max_concurrent_trials=1,
-                search_alg=algo,
-                scheduler=scheduler,
-                local_dir=os.path.abspath(os.path.join(run_dir, "tune_results")),
-                name="hyperparam_tuning",
-            )
-        elif True:
+        else:
 
             max_hours = float(run_config["general"].get("max_hours", 0) or 0)
             deadline = (time.time() + max_hours * 3600) if max_hours > 0 else None
             if deadline:
                 logger.info("wall-clock budget: %.2f h", max_hours)
 
+            max_iterations = run_config["general"].get("max_iterations") or float("inf")
+            keep = run_config["general"].get("keep_checkpoints", 6)
+            progress = Progress(run_dir)
+            curr_iter, labour_weight = 0, 0.0
             while num_parallel_episodes_done < run_config["general"]["episodes"]:
                 if deadline and time.time() >= deadline:
-                    logger.info(
-                        "wall-clock budget of %.2f h reached; stopping cleanly "
-                        "so the final checkpoint is written.", max_hours)
+                    logger.info("wall-clock budget of %.2f h reached", max_hours)
                     break
-                # Training
+                if curr_iter >= max_iterations or progress.stop_requested():
+                    logger.info("stopping early: iteration limit or STOP file")
+                    break
                 result = trainer.train()
-                # Get formatted metrics
-                metrics = log_custom_metrics(result, mode="custom_metrics")
-                wandb.log({
-                    "env_steps": result["timesteps_total"],
-                    "agent_steps": result.get("agent_timesteps_total", 0),
-                    "episodes": result["episodes_total"],
-                    "iteration": result["training_iteration"],
-                    "policy/reward_agent_mean": result.get("policy_reward_mean", {}).get("a", 0),
-                    "policy/reward_planner": result.get("policy_reward_mean", {}).get("p", 0),
-                    **metrics
-                })
-
-                # === Counters++ ===
                 num_parallel_episodes_done = result["episodes_total"]
-                global_step = result["timesteps_total"]
                 curr_iter = result["training_iteration"]
-                # These six printed None every iteration: they asked for
-                # "Tot_Startidx_*" while the callback writes "Total_Startidx".
-                # Log what is actually there, so the file is readable.
-                logger.info(
-                    "iter %d | env_steps %d | episodes %d | rew_a %.4g | rew_p %.4g",
-                    curr_iter, result["timesteps_total"], result["episodes_total"],
-                    result.get("policy_reward_mean", {}).get("a", float("nan")),
-                    result.get("policy_reward_mean", {}).get("p", float("nan")),
-                )
+                rewards = result.get("policy_reward_mean", {})
+                if curr_iter == 1 or curr_iter % 50 == 0:
+                    # Below 1, labour is still cheaper in training than in evaluation.
+                    # The first entry is the driver's own env, which never trains.
+                    weights = trainer.workers.foreach_env(lambda env: env.env.energy_weight)
+                    labour_weight = float(min(sum(weights[1:] or weights, [])))
+                metrics = average_workers(result.get("custom_metrics", {}))
+                progress.update(
+                    curr_iter, metrics, env_steps=result["timesteps_total"],
+                    episodes=result["episodes_total"], labour_weight=labour_weight,
+                    reward_firm=rewards.get("a", float("nan")),
+                    reward_planner=rewards.get("p", float("nan")))
+                if curr_iter == 1 or curr_iter % 10 == 0:
+                    wandb.log({
+                        "env_steps": result["timesteps_total"], "iteration": curr_iter,
+                        "policy/reward_agent_mean": rewards.get("a", 0),
+                        "policy/reward_planner": rewards.get("p", 0),
+                        "labour_weight": labour_weight, **metrics})
+                    logger.info("iter %d | env_steps %d | rew_a %.4g | rew_p %.4g", curr_iter,
+                                result["timesteps_total"], rewards.get("a", float("nan")),
+                                rewards.get("p", float("nan")))
 
-                # === Dense logging ===
                 step_last_log = maybe_store_dense_log(
                     trainer, result, dense_log_frequency, dense_log_dir, step_last_log)
-
-                # === Saving ===
                 step_last_ckpt = maybe_save(
-                    trainer, result, ckpt_frequency, ckpt_dir, step_last_ckpt
-                )
-            # run_single_episode_and_plot(trainer, run_dir)
+                    trainer, result, ckpt_frequency, ckpt_dir, step_last_ckpt)
+                if step_last_ckpt == curr_iter:
+                    thin(ckpt_dir, "*.weights.train-step-*", keep)
+                if step_last_log == curr_iter:
+                    thin(dense_log_dir, "logs_*", run_config["general"].get("keep_episodes", 5))
             # Finish up
             logger.info("Completing! Saving final snapshot...\n\n")
             # saving.save_snapshot(trainer, ckpt_dir)
-            saving.save_model_weights(trainer, ckpt_dir, global_step, suffix="agent")
-            saving.save_model_weights(trainer, ckpt_dir, global_step, suffix="planner")
+            saving.save_model_weights(trainer, ckpt_dir, curr_iter, suffix="agent")
+            saving.save_model_weights(trainer, ckpt_dir, curr_iter, suffix="planner")
+            thin(ckpt_dir, "*.weights.train-step-*", keep)
             logger.info("Final snapshot saved! All done.")
     finally:
         # ray.timeline(os.path.join(run_dir, "timeline.json"))

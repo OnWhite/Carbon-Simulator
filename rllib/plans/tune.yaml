@@ -1,0 +1,26 @@
+# Hyperparameters of the firms' PPO.
+#
+# Tuned with one firm and a fixed government. There, higher utility is simply
+# better. With several learning firms it is not: one firm can gain at the cost
+# of the others, so utility would not measure how well the algorithm learns.
+#
+# The seeds and evaluation episodes are used only here. The chosen settings are
+# then used unchanged for every government, so no variant is tuned more than
+# another. gamma is not tuned: it changes the problem, not the learning.
+base: ../configs/single_agent.yaml
+seeds: [101, 102]
+hours: 1.5
+eval_episodes: 50
+eval_split: tune
+common:
+  general: {train_planner: false}
+  env:
+    components:
+    - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+variants:
+  baseline: {}                      # lr 3e-4, 1 pass over each batch, entropy 0.025
+  passes5: {trainer: {num_sgd_iter: 5}}
+  passes10: {trainer: {num_sgd_iter: 10}}
+  passes5_lr1e-4: {trainer: {num_sgd_iter: 5}, agent_policy: {lr: 0.0001}}
+  passes5_entropy0.005: {trainer: {num_sgd_iter: 5}, agent_policy: {entropy_coeff: 0.005}}
+  lr1e-3: {agent_policy: {lr: 0.001}}

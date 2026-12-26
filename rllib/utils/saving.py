@@ -113,7 +113,7 @@ def make_run_dir_path(args, log_group):
 
 def write_dense_logs(trainer, log_directory, suffix=""):
     def save_log(env_wrapper):
-        if 0 <= env_wrapper.env_id < 4:
+        if env_wrapper.env_id == 0:  # one episode is enough for debugging
             my_path = os.path.join(
                 log_directory,
                 "env{:03d}{}.lz4".format(
@@ -135,8 +135,9 @@ def save_model_weights(trainer, ckpt_dir, global_step, suffix=""):
     fn = os.path.join(
         ckpt_dir, "{}.weights.train-step-{}".format(suffix, global_step)
     )
-    with open(fn, "wb") as f:
+    with open(fn + ".tmp", "wb") as f:
         pickle.dump(w, f)
+    os.replace(fn + ".tmp", fn)  # a full disk must not leave half a checkpoint
 
     logger.info("Saved weights @ %s", fn)
 

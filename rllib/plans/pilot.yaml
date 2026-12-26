@@ -1,0 +1,14 @@
+# Five firms, before spending days on the main plan: do runs converge within
+# the budget, how large is the variation between seeds, how much disk is used?
+base: ../configs/multi_agent.yaml
+seeds: [101, 102]
+hours: 4
+eval_episodes: 50
+eval_split: tune
+variants:
+  flat:
+    general: {train_planner: false}
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+  learned: {}

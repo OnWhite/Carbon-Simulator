@@ -12,6 +12,7 @@ from pathlib import Path
 from Carbon_simulator import foundation
 from rllib.config import load_run_config
 from rllib.DP.verify import git_sha
+from rllib.progress import read_json
 from rllib.evaluation import eval_seeds, evaluation_env_config, play_episode
 
 
@@ -51,6 +52,7 @@ def main():
     ap.add_argument("--episodes", type=int, default=100)
     ap.add_argument("--sample", action="store_true",
                     help="sample actions instead of taking the most likely one")
+    ap.add_argument("--split", choices=("test", "tune"), default="test")
     args = ap.parse_args()
 
     import ray
@@ -59,7 +61,7 @@ def main():
     from rllib.utils.saving import load_model_weights
 
     config = load_run_config(args.run_dir / "config.yaml")
-    ray.init(num_cpus=1, include_dashboard=False)
+    ray.init(num_cpus=1, include_dashboard=False, object_store_memory=10 ** 9)
     trainer = build_trainer(config, evaluation_only=True)
     agent, planner = latest_weights(args.run_dir)
     load_model_weights(trainer, str(agent))
@@ -70,12 +72,13 @@ def main():
     env = foundation.make_env_instance(**env_config)
     act = rllib_policy(trainer, sample=args.sample)
     episodes = []
-    for seed in eval_seeds(args.episodes):
+    for seed in eval_seeds(args.episodes, args.split):
         torch.manual_seed(seed)
         episodes.append(play_episode(env, act, seed))
 
     result = {
         "commit": git_sha(), "checkpoint": str(agent), "training_seed": config["trainer"]["seed"],
+        "labour_weight": read_json(args.run_dir / "progress.json").get("labour_weight"),
         "sampled_actions": args.sample, "config": config, "episodes": episodes,
     }
     out = args.run_dir / "evaluation.json"

@@ -22,8 +22,10 @@ def evaluation_env_config(train_env_config):
 FIRST_EVAL_SEED = 2_000_000_000
 
 
-def eval_seeds(n):
-    return [FIRST_EVAL_SEED + i for i in range(n)]
+def eval_seeds(n, split="test"):
+    """`tune` episodes are for choosing settings, `test` episodes for results."""
+    first = FIRST_EVAL_SEED + {"test": 0, "tune": 1_000_000}[split]
+    return [first + i for i in range(n)]
 
 
 def play_episode(env, act, seed):
@@ -59,7 +61,8 @@ def play_episode(env, act, seed):
         "uncovered_emissions": uncovered,
         "penalties": penalties,
         "coin_per_firm": float(coin.mean()),
-        "equality": float(rewards.get_equality(coin)),
+        "firms_in_debt": int((coin < 0).sum()),
+        "equality": float(rewards.get_equality(np.maximum(coin, 0))),  # debt counts as 0
         "utility_per_firm": float(np.mean([env.curr_optimization_metric[a.idx] for a in firms])),
         "labour_per_firm": sum(a.state["endogenous"]["Labor"] for a in firms) / n,
         "green_projects": float(np.sum(env.world.maps.get("Green_project"))),
