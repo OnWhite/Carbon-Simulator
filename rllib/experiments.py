@@ -140,7 +140,10 @@ def run_job(run_dir, gpu):
         write_json(run_dir / "status.json", status)
 
     env = {**os.environ, "PYTHONPATH": str(REPO), "CARBON_TMP": str(tmp), "RAY_TMPDIR": str(tmp),
-           "TMPDIR": str(tmp), "RAY_ROTATION_MAX_BYTES": "10000000", "RAY_ROTATION_BACKUP_COUNT": "1"}
+           "TMPDIR": str(tmp), "RAY_ROTATION_MAX_BYTES": "10000000", "RAY_ROTATION_BACKUP_COUNT": "1",
+           # Ray refuses to spill on disks over 95% full, however large they are.
+           # disk_problem() checks the free space in GB instead.
+           "RAY_local_fs_capacity_threshold": "0.99"}
     if gpu != "cpu":
         env["CUDA_VISIBLE_DEVICES"] = gpu
 
