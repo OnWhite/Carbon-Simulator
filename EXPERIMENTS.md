@@ -5,9 +5,22 @@
 | 1 | `validation` | Does PPO find the exact optimum of the hard problem? | 5 seeds | 0.5 |
 | 2 | `tune` | Which PPO settings work best? | 6 settings x 2 seeds | 1.5 |
 | 3 | `pilot` | Do five-firm runs converge in time? How much do seeds vary? | 2 governments x 2 seeds | 4 |
-| 4 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
+| 4 | `tune2` | Which settings make firms learn to research? | 5 settings x 3 seeds | 4 |
+| 5 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
 
-1 to 3 are the first night. 4 follows once they have been looked at.
+1 to 3 were the first night. They showed that `governments` has to wait:
+
+- Two hand-written rules are the bar (`python rllib/reference.py tune2`). With one
+  firm, never researching gives a utility of 85, researching first gives 145;
+  with five firms (`reference.py pilot`) 85 and 121. The trained firms reached 46
+  to 108 with one firm, and at most 70 with five.
+- Research was usually dropped while the labour cost warmed up, and never came
+  back. No five-firm run researched, and their rewards had levelled off.
+- The learned government still explored a lot when the pilot ended. Its entropy
+  schedule counts the steps of all agents: 5.5 million environment steps are 33
+  million of the 50 million it needs. Shorten it before the next pilot.
+
+After `tune2`, repeat the pilot with the chosen settings before `governments`.
 
 ## Commands
 

@@ -1,0 +1,27 @@
+# Second tuning round. In `tune` most runs lost to a rule that never researches
+# (rllib/reference.py): research was dropped while the labour cost warmed up, or
+# was still improving when the time ran out.
+#
+# Research costs utility first and pays back after about 180 steps, but with
+# gamma 0.998 and lambda 0.98 rewards are credited directly over only about 45.
+# Same rules as in `tune`: one firm, fixed government, own seeds and episodes.
+base: ../configs/single_agent.yaml
+seeds: [101, 102, 103]
+hours: 4
+eval_episodes: 50
+eval_split: tune
+common:
+  general: {train_planner: false}
+  trainer: {num_sgd_iter: 5}
+  env:
+    components:
+    - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+variants:
+  passes5: {}                       # best of `tune`, with more time
+  lambda0.995:                      # credit rewards over about 140 steps
+    agent_policy: {lambda: 0.995}
+  # Explore more at first, less later. The schedule counts the steps of all
+  # agents, government included: 6 million are 3 million environment steps.
+  explore: {agent_policy: {entropy_coeff_schedule: [[0, 0.05], [6000000, 0.005]]}}
+  lambda0.995_explore: {agent_policy: {lambda: 0.995, entropy_coeff_schedule: [[0, 0.05], [6000000, 0.005]]}}
+  no_warmup: {env: {energy_warmup_constant: 0}}   # full labour cost from the start
