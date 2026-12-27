@@ -30,6 +30,9 @@ job; submitting it again continues with the runs that are missing.
   every government, so none is tuned more than another.
 - Two seeds only rule out bad settings. If the best ones are close, keep the
   baseline or add seeds 103 to 105 to the plan and run `start tune` again.
+- Evaluation samples the actions, as training does. Taking only the most likely
+  action measures a different policy: a firm may then build once and stop.
+  `evaluate` redoes evaluations made before this was changed.
 - The unit of evidence is the training seed, not the episode.
 - `LABOUR` in `status` must reach about 100%. Below 95%, training used cheaper
   labour than evaluation; `compare` warns, and the run needs more hours.

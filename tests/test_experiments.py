@@ -1,5 +1,7 @@
+import argparse
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -158,3 +160,18 @@ def test_processes_use_one_thread(monkeypatch, runs):
     run = fake(monkeypatch, runs, "import os; print('threads', os.environ['OMP_NUM_THREADS'])")
     ex.run_job(run, "cpu")
     assert "threads 1" in (run / "stdout.log").read_text()
+
+
+def test_only_greedy_evaluations_are_redone(monkeypatch, runs, capsys):
+    outdated, current = [d for d, _ in ex.plan_runs("tune")[:2]]
+    for d, sampled in ((outdated, False), (current, True)):
+        d.mkdir(parents=True)
+        write_json(d / "status.json", {"state": "done", "started": 0})
+        write_json(d / "evaluation.json", {"sampled_actions": sampled, "old": True})
+    script = "import sys; open(sys.argv[1] + '/evaluation.json', 'w').write('{\"sampled_actions\": true}')"
+    monkeypatch.setattr(ex, "commands", lambda d, c: [["false"], [sys.executable, "-c", script, str(d)]])
+    ex.evaluate(argparse.Namespace(plans=["tune"], check=False, jobs=2))
+    assert "1 evaluations to do" in capsys.readouterr().out
+    assert ex.evaluated(outdated)
+    assert json.loads((outdated / "evaluation_greedy.json").read_text())["old"]
+    assert json.loads((current / "evaluation.json").read_text())["old"]

@@ -8,6 +8,7 @@
     python rllib/experiments.py errors  tune              # why runs failed
     python rllib/experiments.py stop    tune [run ...]    # finish cleanly, or --now to kill
     python rllib/experiments.py compare tune              # table with intervals
+    python rllib/experiments.py evaluate tune --jobs 4    # redo outdated evaluations, on the CPU
 
 `start` returns at once and keeps going after you log out. Running it again
 continues the plan: finished runs are skipped. Several plans run in order:
@@ -125,6 +126,21 @@ def kill_group(run_dir, status):
             pass
 
 
+def job_env(tmp, gpu):
+    env = {**os.environ, "PYTHONPATH": str(REPO), "CARBON_TMP": str(tmp), "RAY_TMPDIR": str(tmp),
+           "TMPDIR": str(tmp), "RAY_ROTATION_MAX_BYTES": "10000000", "RAY_ROTATION_BACKUP_COUNT": "1",
+           # Ray refuses to spill on disks over 95% full, however large they are.
+           # disk_problem() checks the free space in GB instead.
+           "RAY_local_fs_capacity_threshold": "0.99"}
+    # The networks are tiny. By default each process starts a thread per core, and
+    # on a shared machine with 128 cores they mostly wait for each other.
+    env.update({name: "1" for name in (
+        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")})
+    if gpu != "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = gpu
+    return env
+
+
 def run_job(run_dir, gpu):
     """Train and evaluate one run, reporting state in status.json throughout."""
     run_dir = Path(run_dir).resolve()
@@ -140,17 +156,7 @@ def run_job(run_dir, gpu):
         status.update(changes, heartbeat=time.time())
         write_json(run_dir / "status.json", status)
 
-    env = {**os.environ, "PYTHONPATH": str(REPO), "CARBON_TMP": str(tmp), "RAY_TMPDIR": str(tmp),
-           "TMPDIR": str(tmp), "RAY_ROTATION_MAX_BYTES": "10000000", "RAY_ROTATION_BACKUP_COUNT": "1",
-           # Ray refuses to spill on disks over 95% full, however large they are.
-           # disk_problem() checks the free space in GB instead.
-           "RAY_local_fs_capacity_threshold": "0.99"}
-    # The networks are tiny. By default each process starts a thread per core, and
-    # on a shared machine with 128 cores they mostly wait for each other.
-    env.update({name: "1" for name in (
-        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")})
-    if gpu != "cpu":
-        env["CUDA_VISIBLE_DEVICES"] = gpu
+    env = job_env(tmp, gpu)
 
     def execute():
         for step, command in zip(("train", "evaluate"), commands(run_dir, config)):
@@ -421,6 +427,60 @@ def errors(args):
                 print("\n".join(text.split("\n--- ")[1].splitlines()[-25:]) if "\n--- " in text else text)
 
 
+def evaluated(run_dir):
+    """Older evaluations always took the most likely action; those do not count."""
+    return read_json(run_dir / "evaluation.json").get("sampled_actions") is True
+
+
+def evaluate(args):
+    """Redo missing or outdated evaluations of finished runs, without training."""
+    todo = [(d, c) for plan in args.plans if load_plan(plan)["kind"] != "validation"
+            for d, c in plan_runs(plan, args.check) if state_of(d)[0] == "done" and not evaluated(d)]
+    print(f"{len(todo)} evaluations to do, {args.jobs} at a time", flush=True)
+    running, failed = [], 0
+
+    def end(process, tmp):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # leftover Ray processes
+        except (ProcessLookupError, PermissionError):
+            pass
+        process.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    try:
+        while todo or running:
+            while todo and len(running) < args.jobs:
+                run_dir, config = todo.pop(0)
+                old = run_dir / "evaluation.json"
+                if old.exists():
+                    old.replace(run_dir / "evaluation_greedy.json")
+                tmp = job_tmp(run_dir)
+                shutil.rmtree(tmp, ignore_errors=True)
+                tmp.mkdir(parents=True)
+                with open(run_dir / "evaluate.log", "wb") as f:
+                    process = subprocess.Popen(commands(run_dir, config)[-1], cwd=REPO, env={**job_env(tmp, "cpu"), "CUDA_VISIBLE_DEVICES": ""},
+                                               stdout=f, stderr=f, start_new_session=True)
+                running.append((run_dir, process, tmp, time.time()))
+            time.sleep(1)
+            for job in list(running):
+                run_dir, process, tmp, began = job
+                stuck = time.time() - began > SPARE_HOURS * 3600
+                if process.poll() is None and not stuck:
+                    continue
+                running.remove(job)
+                end(process, tmp)
+                ok = evaluated(run_dir)
+                failed += not ok
+                print(f"{run_dir.parent.name}/{run_dir.name}: "
+                      + (f"done after {hm(time.time() - began)}" if ok else f"FAILED, see {run_dir}/evaluate.log"),
+                      flush=True)
+    finally:
+        for _, process, tmp, _ in running:
+            end(process, tmp)
+    if failed:
+        sys.exit(f"{failed} failed")
+
+
 def compare(args):
     from rllib.compare import table
     for plan in args.plans:
@@ -429,14 +489,14 @@ def compare(args):
             continue
         groups, missing = {}, []
         for run_dir, config in plan_runs(plan, args.check):
-            if (run_dir / "evaluation.json").exists():
+            if evaluated(run_dir):
                 groups.setdefault(config["job"]["variant"], []).append(run_dir)
             else:
                 missing.append(run_dir.name)
         print(f"\n## {plan}\n")
         print(table(groups) if groups else "no evaluated runs yet")
         if missing:
-            print(f"\nNot included, no evaluation: {', '.join(missing)}")
+            print(f"\nNot included, no current evaluation (see `evaluate`): {', '.join(missing)}")
 
 
 def compare_validation(plan, check):
@@ -471,7 +531,7 @@ def main():
         return run_job(sys.argv[2], sys.argv[3])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = {"show": show, "check": start, "start": start, "status": status, "errors": errors,
-               "stop": stop, "compare": compare, "_schedule": schedule}
+               "stop": stop, "compare": compare, "evaluate": evaluate, "_schedule": schedule}
     ap.add_argument("action", choices=actions, metavar="action")
     ap.add_argument("plans", nargs="+", help="plan name(s); for `stop`, run names may follow")
     ap.add_argument("--gpus", default="0,1,2,3", help="GPU ids, or `cpu`")
@@ -481,6 +541,7 @@ def main():
     ap.add_argument("--retry", action="store_true", help="also restart failed and stopped runs")
     ap.add_argument("--foreground", action="store_true", help="do not detach (for sbatch)")
     ap.add_argument("--checks", dest="check", action="store_true", help="refer to the check runs")
+    ap.add_argument("--jobs", type=int, default=4, help="evaluations at a time, for `evaluate`")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--now", action="store_true")
     args = ap.parse_args()

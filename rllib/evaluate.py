@@ -3,6 +3,10 @@
     PYTHONPATH=. python rllib/evaluate.py --run_dir rllib/exp/verify_multi_s1
 
 Writes <run_dir>/evaluation.json. Compare runs with rllib/compare.py.
+
+Actions are sampled, as in training: PPO optimises the random policy, and its
+most likely actions alone can behave very differently (for example build once,
+then idle). `--greedy` looks at those; it writes evaluation_greedy.json.
 """
 import argparse
 import json
@@ -28,7 +32,7 @@ def latest_weights(run_dir):
     return agent, planner
 
 
-def rllib_policy(trainer, sample=False):
+def rllib_policy(trainer, sample=True):
     """Wrap the trained networks as the `act` function play_episode expects."""
     from rllib.env_wrapper import recursive_list_to_np_array
     memory = {}
@@ -51,8 +55,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--run_dir", type=Path, required=True)
     ap.add_argument("--episodes", type=int, default=100)
-    ap.add_argument("--sample", action="store_true",
-                    help="sample actions instead of taking the most likely one")
+    ap.add_argument("--greedy", action="store_true",
+                    help="always take the most likely action instead of sampling")
     ap.add_argument("--split", choices=("test", "tune"), default="test")
     args = ap.parse_args()
 
@@ -71,7 +75,7 @@ def main():
     env_config = evaluation_env_config({"env_config_dict": config["env"]})["env_config_dict"]
     env_config["dense_log_frequency"] = None
     env = foundation.make_env_instance(**env_config)
-    act = rllib_policy(trainer, sample=args.sample)
+    act = rllib_policy(trainer, sample=not args.greedy)
     episodes, began = [], time.time()
     for seed in eval_seeds(args.episodes, args.split):
         torch.manual_seed(seed)
@@ -83,9 +87,9 @@ def main():
     result = {
         "commit": git_sha(), "checkpoint": str(agent), "training_seed": config["trainer"]["seed"],
         "labour_weight": read_json(args.run_dir / "progress.json").get("labour_weight"),
-        "sampled_actions": args.sample, "config": config, "episodes": episodes,
+        "sampled_actions": not args.greedy, "config": config, "episodes": episodes,
     }
-    out = args.run_dir / "evaluation.json"
+    out = args.run_dir / ("evaluation_greedy.json" if args.greedy else "evaluation.json")
     out.write_text(json.dumps(result, indent=1, default=str))
     print(f"{len(episodes)} episodes -> {out}")
     trainer.stop()

@@ -41,6 +41,8 @@ Fixed on `verification-rebuild`: see its commit messages. Fixed here:
 - The planner was offered a penalty choice that had no effect.
 - A learned penalty was multiplied by 10; the thesis defines it as 0 to 100.
 - Evaluation restarted the labour cost warm-up, making labour almost free.
+- Evaluation always took the most likely action, but PPO trains the random policy.
+  A firm could then look idle although the trained policy produces. It now samples.
 - The warm-up ran faster with absolute than with relative rewards.
 - The planner log overwrote earlier years with the latest allocation.
 - Penalties were charged before the last production step of each year, so every

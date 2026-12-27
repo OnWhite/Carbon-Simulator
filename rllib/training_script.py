@@ -186,7 +186,7 @@ def build_trainer(run_configuration, tune_params=None, evaluation_only=False):
             "evaluation_num_workers": 1,
             "create_env_on_driver": True,
             "evaluation_config": {
-                "explore": False,
+                "explore": True,  # as in evaluate.py
                 "env_config": evaluation_env_config(env_config),
                 "callbacks": lambda: ResultInfoMetricsCallback(worker_id=1),
             },
