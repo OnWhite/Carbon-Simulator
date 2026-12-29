@@ -176,11 +176,14 @@ class ConvRnn(RecurrentNetwork, nn.Module):
 
         fc_out = self.fc(fc_in)
 
-        rnn_in = fc_out.reshape(value1.shape[0] // seq_lens.shape[0], seq_lens.shape[0], self.cell_size)
+        # RLlib lays out a batch sequence by sequence, but the LSTM wants time first.
+        # Reshaping directly to (time, sequence) would mix steps of different episodes.
+        n_seqs = seq_lens.shape[0]
+        rnn_in = fc_out.reshape(n_seqs, -1, self.cell_size).transpose(0, 1)
 
         rnn_out, [h, c] = self.lstm(rnn_in, [torch.unsqueeze(state[0], 0), torch.unsqueeze(state[1], 0)])
 
-        logit_in = rnn_out.reshape(-1, self.cell_size)
+        logit_in = rnn_out.transpose(0, 1).reshape(-1, self.cell_size)
 
         self._value_out = self._value_branch(logit_in)
 

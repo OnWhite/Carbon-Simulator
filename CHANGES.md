@@ -36,6 +36,10 @@ Fixed on `verification-rebuild`: see its commit messages. Fixed here:
 
 - A fixed government supplied only firm 0 and crashed when its schedule was
   shorter than the episode. Shortfalls were counted twice.
+- The network's memory (LSTM) mixed up steps of different episodes during
+  training, but not while playing. PPO therefore updated a policy that was not
+  the one that had acted. This affects every earlier many-agent and single-agent
+  training run, not the validation, which uses another network.
 - The planner's choices were shifted by one: it could release 26% with a limit
   of 25%, and could never choose 1%.
 - The planner was offered a penalty choice that had no effect.

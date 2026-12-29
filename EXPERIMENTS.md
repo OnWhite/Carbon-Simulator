@@ -6,7 +6,8 @@
 | 2 | `tune` | Which PPO settings work best? | 6 settings x 2 seeds | 1.5 |
 | 3 | `pilot` | Do five-firm runs converge in time? How much do seeds vary? | 2 governments x 2 seeds | 4 |
 | 4 | `tune2` | Which settings make firms learn to research? | 5 settings x 3 seeds | 4 |
-| 5 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
+| 5 | `tune3` | The same after fixing the network's memory | 4 settings x 3 seeds | 4 |
+| 6 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
 
 1 to 3 were the first night. They showed that `governments` has to wait:
 
@@ -20,7 +21,12 @@
   schedule counts the steps of all agents: 5.5 million environment steps are 33
   million of the 50 million it needs. Shorten it before the next pilot.
 
-After `tune2`, repeat the pilot with the chosen settings before `governments`.
+`tune2` found no good setting either: only `passes5` and `explore` learned to
+research, in two of three seeds. Looking for the reason uncovered a bug in the
+network (see CHANGES.md): `tune`, `pilot` and `tune2` trained with a broken memory.
+`tune3` repeats the promising settings.
+
+After `tune3`, repeat the pilot with the chosen settings before `governments`.
 
 ## Commands
 

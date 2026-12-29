@@ -1,0 +1,21 @@
+# Third tuning round, after fixing the network's memory (see CHANGES.md). Until
+# then training mixed up the steps of different episodes, so `tune` and `tune2`
+# say little about these settings and the promising ones are tried again.
+# `passes5` is the same as in `tune2`: the difference is the effect of the fix.
+base: ../configs/single_agent.yaml
+seeds: [101, 102, 103]
+hours: 4
+eval_episodes: 50
+eval_split: tune
+common:
+  general: {train_planner: false}
+  trainer: {num_sgd_iter: 5}
+  env:
+    components:
+    - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+variants:
+  passes5: {}
+  passes10: {trainer: {num_sgd_iter: 10}}
+  lambda0.995: {agent_policy: {lambda: 0.995}}   # credit rewards over about 140 steps
+  # The schedule counts the steps of all agents: 6 million are 3 million env steps.
+  explore: {agent_policy: {entropy_coeff_schedule: [[0, 0.05], [6000000, 0.005]]}}
