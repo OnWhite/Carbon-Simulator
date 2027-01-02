@@ -1,10 +1,11 @@
 # Main experiment: the same market under different cap-and-trade governments.
-# All fixed governments release the same total. Set the PPO settings chosen in
-# `tune` under `common` first, and the hours from what `pilot` shows.
+# All fixed governments release the same total. The PPO settings were chosen in
+# `tune3`. Set the hours from what `pilot2` shows before starting.
 base: ../configs/multi_agent.yaml
 seeds: [1, 2, 3, 4, 5]
 hours: 5
-common: {}
+common:
+  trainer: {num_sgd_iter: 10}
 variants:
   flat: &fixed
     general: {train_planner: false}
@@ -31,4 +32,4 @@ variants:
     env:
       components:
       - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat, banking: true}
-  learned: {}
+  learned: {planner_policy: {entropy_coeff_schedule: [[0, 2.0], [15000000, 0.125]]}}   # as in pilot2

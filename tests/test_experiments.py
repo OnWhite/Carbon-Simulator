@@ -33,6 +33,15 @@ def test_government_variants_differ_only_as_intended(runs):
         assert first[name]["agent_policy"] == first["flat"]["agent_policy"]
 
 
+def test_main_experiment_uses_the_settings_of_the_pilot(runs):
+    main = {d.name[:-3]: c for d, c in ex.plan_runs("governments")[:6]}
+    pilot = {d.name[:-5]: c for d, c in ex.plan_runs("pilot2")[:2]}
+    for name, config in pilot.items():
+        for block in ("env", "agent_policy", "planner_policy"):
+            assert main[name][block] == config[block]
+        assert main[name]["trainer"]["num_sgd_iter"] == config["trainer"]["num_sgd_iter"] == 10
+
+
 def test_tuning_shares_no_seeds_with_the_main_experiment(runs):
     seeds = {p: set(ex.load_plan(p)["seeds"]) for p in ("tune", "pilot", "governments")}
     assert not (seeds["tune"] | seeds["pilot"]) & seeds["governments"]

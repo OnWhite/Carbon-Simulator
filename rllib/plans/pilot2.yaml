@@ -1,0 +1,20 @@
+# The five-firm pilot again, with the fixed network and the settings chosen in
+# `tune3` (10 passes). Do five firms learn to research too, and is 8 hours enough?
+# The rules to beat: python rllib/reference.py pilot2
+base: ../configs/multi_agent.yaml
+seeds: [101, 102]
+hours: 8
+eval_episodes: 50
+eval_split: tune
+common:
+  trainer: {num_sgd_iter: 10}
+variants:
+  flat:
+    general: {train_planner: false}
+    env:
+      components:
+      - CarbonRedistribution: {planner_mode: inactive, years_predefined: flat}
+  # The government explores less over time. The schedule counts the steps of all six
+  # agents: 15 million are 2.5 million environment steps. In `pilot` it was 50
+  # million, so the government still acted partly at random when training ended.
+  learned: {planner_policy: {entropy_coeff_schedule: [[0, 2.0], [15000000, 0.125]]}}

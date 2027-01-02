@@ -7,7 +7,8 @@
 | 3 | `pilot` | Do five-firm runs converge in time? How much do seeds vary? | 2 governments x 2 seeds | 4 |
 | 4 | `tune2` | Which settings make firms learn to research? | 5 settings x 3 seeds | 4 |
 | 5 | `tune3` | The same after fixing the network's memory | 4 settings x 3 seeds | 4 |
-| 6 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
+| 6 | `pilot2` | Do five firms learn to research, in 8 hours? | 2 governments x 2 seeds | 8 |
+| 7 | `governments` | How do the governments compare? | 6 governments x 5 seeds | 5 |
 
 1 to 3 were the first night. They showed that `governments` has to wait:
 
@@ -26,7 +27,14 @@ research, in two of three seeds. Looking for the reason uncovered a bug in the
 network (see CHANGES.md): `tune`, `pilot` and `tune2` trained with a broken memory.
 `tune3` repeats the promising settings.
 
-After `tune3`, repeat the pilot with the chosen settings before `governments`.
+In `tune3`, `passes10` and `explore` both reached a utility of 140 and researched
+in all three seeds (rules: 85 and 145). `passes10` is used from here on. The two
+are tied, but its seeds differ less, it leaves fewer emissions uncovered, and it
+has no schedule that would have to be adapted to five firms. `passes5`, the same
+in `tune2` and `tune3`, rose from 98 to 119 after the fix; with three seeds that
+difference is not statistically clear.
+
+`pilot2` repeats the pilot with this setting and decides the hours for `governments`.
 
 ## Commands
 
@@ -43,7 +51,7 @@ job; submitting it again continues with the runs that are missing.
 
 ## Rules for seeds and tuning
 
-- Tuning and pilot use training seeds 101, 102 and their own evaluation
+- Tuning and pilots use training seeds 101 to 103 and their own evaluation
   episodes. Results use seeds 1 to 5 and the test episodes.
 - Tune once, with one firm and a fixed government. Use the chosen settings for
   every government, so none is tuned more than another.
@@ -58,8 +66,8 @@ job; submitting it again continues with the runs that are missing.
 
 ## Before starting `governments`
 
-1. Copy the chosen settings into `common:` in `rllib/plans/governments.yaml`.
-2. Check in the pilot's `progress.jsonl` that rewards have levelled off. If
+1. The settings in `rllib/plans/governments.yaml` must equal those of `pilot2`.
+2. Check in `pilot2`'s `progress.jsonl` that rewards have levelled off. If
    not, raise `hours`.
 3. If two seeds of one government differ more than the governments do, five
    seeds will not be enough.
